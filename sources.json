@@ -1,0 +1,560 @@
+[
+  {
+    "id": "numerama-ia",
+    "nom": "Numerama",
+    "url": "https://www.numerama.com/tech/intelligence-artificielle/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "actuia",
+    "nom": "ActuIA",
+    "url": "https://www.actuia.com/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "lebigdata",
+    "nom": "Le Big Data",
+    "url": "https://www.lebigdata.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "lmi-ia",
+    "nom": "Le Monde Informatique",
+    "url": "https://www.lemondeinformatique.fr/flux/donnees-ia.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "verge-ia",
+    "nom": "The Verge",
+    "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+    "langue": "en"
+  },
+  {
+    "id": "mittr-ia",
+    "nom": "MIT Technology Review",
+    "url": "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+    "langue": "en"
+  },
+  {
+    "id": "techcrunch-ia",
+    "nom": "TechCrunch",
+    "url": "https://techcrunch.com/category/artificial-intelligence/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "venturebeat-ia",
+    "nom": "VentureBeat",
+    "url": "https://venturebeat.com/category/ai/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "the-decoder",
+    "nom": "The Decoder",
+    "url": "https://the-decoder.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "wired-ia",
+    "nom": "Wired",
+    "url": "https://www.wired.com/feed/tag/ai/latest/rss",
+    "langue": "en"
+  },
+  {
+    "id": "google-ia",
+    "nom": "Google AI Blog",
+    "url": "https://blog.google/technology/ai/rss/",
+    "langue": "en"
+  },
+  {
+    "id": "numerama-cyber",
+    "nom": "Numerama Cyberguerre",
+    "url": "https://www.numerama.com/cyberguerre/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "zataz",
+    "nom": "ZATAZ",
+    "url": "https://www.zataz.com/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "cert-fr",
+    "nom": "CERT-FR",
+    "url": "https://cert.cyber.gouv.fr/actualite/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "lmi-cyber",
+    "nom": "Le Monde Informatique",
+    "url": "https://www.lemondeinformatique.fr/flux/cybersecurite-conformite.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "it-connect",
+    "nom": "IT-Connect",
+    "url": "https://www.it-connect.fr/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "undernews",
+    "nom": "UnderNews",
+    "url": "https://www.undernews.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "bleeping",
+    "nom": "BleepingComputer",
+    "url": "https://www.bleepingcomputer.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "thehackernews",
+    "nom": "The Hacker News",
+    "url": "https://feeds.feedburner.com/TheHackersNews",
+    "langue": "en"
+  },
+  {
+    "id": "securityweek",
+    "nom": "SecurityWeek",
+    "url": "https://www.securityweek.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "therecord",
+    "nom": "The Record",
+    "url": "https://therecord.media/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "darkreading",
+    "nom": "Dark Reading",
+    "url": "https://www.darkreading.com/rss.xml",
+    "langue": "en"
+  },
+  {
+    "id": "krebs",
+    "nom": "Krebs on Security",
+    "url": "https://krebsonsecurity.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "lemagit",
+    "nom": "LeMagIT",
+    "url": "https://www.lemagit.fr/rss/ContentSyndication.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "silicon",
+    "nom": "Silicon.fr",
+    "url": "https://www.silicon.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "zdnet-fr",
+    "nom": "ZDNet France",
+    "url": "https://www.zdnet.fr/feeds/rss/actualites/",
+    "langue": "fr"
+  },
+  {
+    "id": "informatiquenews",
+    "nom": "InformatiqueNews",
+    "url": "https://www.informatiquenews.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "lmi-cloud",
+    "nom": "Le Monde Informatique",
+    "url": "https://www.lemondeinformatique.fr/flux/infrastructure-cloud.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "next",
+    "nom": "Next",
+    "url": "https://next.ink/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "theregister",
+    "nom": "The Register",
+    "url": "https://www.theregister.com/headlines.atom",
+    "langue": "en"
+  },
+  {
+    "id": "thenewstack",
+    "nom": "The New Stack",
+    "url": "https://thenewstack.io/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "ciodive",
+    "nom": "CIO Dive",
+    "url": "https://www.ciodive.com/feeds/news/",
+    "langue": "en"
+  },
+  {
+    "id": "aws-blog",
+    "nom": "AWS News Blog",
+    "url": "https://aws.amazon.com/blogs/aws/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "google-cloud",
+    "nom": "Google Cloud Blog",
+    "url": "https://cloudblog.withgoogle.com/rss/",
+    "langue": "en"
+  },
+  {
+    "id": "ms-source",
+    "nom": "Microsoft Source",
+    "url": "https://news.microsoft.com/source/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "ms-blog",
+    "nom": "Official Microsoft Blog",
+    "url": "https://blogs.microsoft.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "ms365-blog",
+    "nom": "Microsoft 365 Blog",
+    "url": "https://www.microsoft.com/en-us/copilot/blog/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "ms-cloud-blog",
+    "nom": "Microsoft Cloud Blog",
+    "url": "https://www.microsoft.com/en-us/microsoft-cloud/blog/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "azure-blog",
+    "nom": "Azure Blog",
+    "url": "https://azure.microsoft.com/en-us/blog/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "ms-security-blog",
+    "nom": "Microsoft Security Blog",
+    "url": "https://www.microsoft.com/en-us/security/blog/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "windows-blog",
+    "nom": "Windows Blog",
+    "url": "https://blogs.windows.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "verge-microsoft",
+    "nom": "The Verge",
+    "url": "https://www.theverge.com/rss/microsoft/index.xml",
+    "langue": "en"
+  },
+  {
+    "id": "windowslatest",
+    "nom": "Windows Latest",
+    "url": "https://www.windowslatest.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "windowscentral",
+    "nom": "Windows Central",
+    "url": "https://www.windowscentral.com/feeds/all",
+    "langue": "en"
+  },
+  {
+    "id": "thurrott",
+    "nom": "Thurrott",
+    "url": "https://www.thurrott.com/feed",
+    "langue": "en"
+  },
+  {
+    "id": "maddyness",
+    "nom": "Maddyness",
+    "url": "https://www.maddyness.com/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "figaro-tech",
+    "nom": "Le Figaro Tech",
+    "url": "https://www.lefigaro.fr/rss/figaro_secteur_high-tech.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "lesechos-tech",
+    "nom": "Les Echos",
+    "url": "https://services.lesechos.fr/rss/les-echos-tech-medias.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "lesechos-startup",
+    "nom": "Les Echos",
+    "url": "https://services.lesechos.fr/rss/les-echos-start-up.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "lemonde-pixels",
+    "nom": "Le Monde Pixels",
+    "url": "https://www.lemonde.fr/pixels/rss_full.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "bfm-tech",
+    "nom": "BFM Tech&Co",
+    "url": "https://www.bfmtv.com/rss/tech/",
+    "langue": "fr"
+  },
+  {
+    "id": "frenchweb",
+    "nom": "FrenchWeb",
+    "url": "https://www.frenchweb.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "sifted",
+    "nom": "Sifted",
+    "url": "https://sifted.eu/feed",
+    "langue": "en"
+  },
+  {
+    "id": "techcrunch",
+    "nom": "TechCrunch",
+    "url": "https://techcrunch.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "techeu",
+    "nom": "Tech.eu",
+    "url": "https://tech.eu/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "eu-startups",
+    "nom": "EU-Startups",
+    "url": "https://www.eu-startups.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "crunchbase",
+    "nom": "Crunchbase News",
+    "url": "https://news.crunchbase.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "geekwire",
+    "nom": "GeekWire",
+    "url": "https://www.geekwire.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "tnw",
+    "nom": "The Next Web",
+    "url": "https://thenextweb.com/feed",
+    "langue": "en"
+  },
+  {
+    "id": "ecommercemag",
+    "nom": "E-commerce Mag",
+    "url": "https://www.ecommercemag.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "jdn-commerce",
+    "nom": "JDN Commerce",
+    "url": "https://www.journaldunet.com/ebusiness/commerce/rss/",
+    "langue": "fr"
+  },
+  {
+    "id": "pointsdevente",
+    "nom": "Points de Vente",
+    "url": "https://www.pointsdevente.fr/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "ecommerce-nation",
+    "nom": "Ecommerce Nation",
+    "url": "https://www.ecommerce-nation.fr/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "retaildive",
+    "nom": "Retail Dive",
+    "url": "https://www.retaildive.com/feeds/news/",
+    "langue": "en"
+  },
+  {
+    "id": "modernretail",
+    "nom": "Modern Retail",
+    "url": "https://www.modernretail.co/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "retailgazette",
+    "nom": "Retail Gazette",
+    "url": "https://www.retailgazette.co.uk/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "grocerydive",
+    "nom": "Grocery Dive",
+    "url": "https://www.grocerydive.com/feeds/news/",
+    "langue": "en"
+  },
+  {
+    "id": "digitalcommerce360",
+    "nom": "Digital Commerce 360",
+    "url": "https://www.digitalcommerce360.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "retailtouchpoints",
+    "nom": "Retail TouchPoints",
+    "url": "https://www.retailtouchpoints.com/feed",
+    "langue": "en"
+  },
+  {
+    "id": "practicalecommerce",
+    "nom": "Practical Ecommerce",
+    "url": "https://www.practicalecommerce.com/feed",
+    "langue": "en"
+  },
+  {
+    "id": "bdm",
+    "nom": "Blog du Modérateur",
+    "url": "https://www.blogdumoderateur.com/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "emarketing",
+    "nom": "e-marketing.fr",
+    "url": "https://www.e-marketing.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "siecle-digital",
+    "nom": "Siècle Digital",
+    "url": "https://siecledigital.fr/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "journalducm",
+    "nom": "Journal du CM",
+    "url": "https://www.journalducm.com/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "webmarketing-com",
+    "nom": "Webmarketing & co'm",
+    "url": "https://www.webmarketing-com.com/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "ladn",
+    "nom": "L'ADN",
+    "url": "https://www.ladn.eu/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "lareclame",
+    "nom": "La Réclame",
+    "url": "https://lareclame.fr/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "socialmediatoday",
+    "nom": "Social Media Today",
+    "url": "https://www.socialmediatoday.com/feeds/news/",
+    "langue": "en"
+  },
+  {
+    "id": "marketingdive",
+    "nom": "Marketing Dive",
+    "url": "https://www.marketingdive.com/feeds/news/",
+    "langue": "en"
+  },
+  {
+    "id": "digiday",
+    "nom": "Digiday",
+    "url": "https://digiday.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "adweek",
+    "nom": "Adweek",
+    "url": "https://www.adweek.com/feed/",
+    "langue": "en"
+  },
+  {
+    "id": "searchengineland",
+    "nom": "Search Engine Land",
+    "url": "https://searchengineland.com/feed",
+    "langue": "en"
+  },
+  {
+    "id": "01net",
+    "nom": "01net",
+    "url": "https://www.01net.com/actualites/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "frandroid",
+    "nom": "Frandroid",
+    "url": "https://www.frandroid.com/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "lesnumeriques",
+    "nom": "Les Numériques",
+    "url": "https://www.lesnumeriques.com/rss.xml",
+    "langue": "fr"
+  },
+  {
+    "id": "jdg",
+    "nom": "Journal du Geek",
+    "url": "https://www.journaldugeek.com/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "clubic",
+    "nom": "Clubic",
+    "url": "https://www.clubic.com/feed/news.rss",
+    "langue": "fr"
+  },
+  {
+    "id": "presse-citron",
+    "nom": "Presse-citron",
+    "url": "https://www.presse-citron.net/feed/",
+    "langue": "fr"
+  },
+  {
+    "id": "phonandroid",
+    "nom": "Phonandroid",
+    "url": "https://www.phonandroid.com/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "korben",
+    "nom": "Korben",
+    "url": "https://korben.info/feed",
+    "langue": "fr"
+  },
+  {
+    "id": "verge",
+    "nom": "The Verge",
+    "url": "https://www.theverge.com/rss/index.xml",
+    "langue": "en"
+  },
+  {
+    "id": "engadget",
+    "nom": "Engadget",
+    "url": "https://www.engadget.com/rss.xml",
+    "langue": "en"
+  },
+  {
+    "id": "arstechnica",
+    "nom": "Ars Technica",
+    "url": "https://feeds.arstechnica.com/arstechnica/index",
+    "langue": "en"
+  }
+]
