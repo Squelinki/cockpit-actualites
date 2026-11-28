@@ -285,13 +285,15 @@
     "id": "lesechos-tech",
     "nom": "Les Echos",
     "url": "https://services.lesechos.fr/rss/les-echos-tech-medias.xml",
-    "langue": "fr"
+    "langue": "fr",
+    "secours": "site:lesechos.fr/tech-medias"
   },
   {
     "id": "lesechos-startup",
     "nom": "Les Echos",
     "url": "https://services.lesechos.fr/rss/les-echos-start-up.xml",
-    "langue": "fr"
+    "langue": "fr",
+    "secours": "site:lesechos.fr/start-up"
   },
   {
     "id": "lemonde-pixels",
