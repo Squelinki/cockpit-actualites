@@ -2,7 +2,8 @@ name: Actualités du Cockpit
 
 on:
   schedule:
-    - cron: "17 */2 * * *"
+    # Toutes les 30 minutes (à h07 et h37 : GitHub retarde les tâches lancées pile à l'heure).
+    - cron: "7,37 * * * *"
   workflow_dispatch:
   # Relecture immédiate quand le relais ou la liste des sources change.
   push:
