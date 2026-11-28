@@ -1,0 +1,53 @@
+name: Actualités du Cockpit
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+  # Relecture immédiate quand le relais ou la liste des sources change.
+  push:
+    branches-ignore:
+      - donnees
+    paths:
+      - sources.json
+      - relais.mjs
+      - .github/workflows/actualites.yml
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: actualites
+  cancel-in-progress: false
+
+jobs:
+  relais:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reprendre la lecture précédente
+        # Les articles déjà vus (moins de 80 heures) restent, même s'ils ont quitté le flux.
+        run: git fetch -q --depth 1 origin donnees && git show FETCH_HEAD:actualites.json > precedent.json || echo "Pas encore de lecture précédente."
+      - name: Lire les flux
+        run: node relais.mjs
+      - name: Publier actualites.json (branche « donnees »)
+        run: |
+          # Branche de données sans historique, remplacée à chaque lecture : le
+          # dépôt ne grossit pas (le code reste sur la branche principale).
+          git checkout -q --orphan donnees
+          git read-tree --empty
+          git add actualites.json
+          git -c user.name="relais-actualites" -c user.email="relais-actualites@users.noreply.github.com" \
+            commit -q -m "Actualités $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f origin HEAD:donnees
+      - name: Garder la lecture programmée active
+        # GitHub suspend les lectures programmées d'un dépôt sans activité depuis 60 jours.
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/actualites.yml/enable" >/dev/null || echo "Réactivation non confirmée (sans conséquence)."
