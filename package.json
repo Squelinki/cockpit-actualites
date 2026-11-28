@@ -1,0 +1,7 @@
+{
+  "name": "cockpit-relais-actualites",
+  "private": true,
+  "type": "module",
+  "scripts": { "relais": "node relais.mjs" },
+  "engines": { "node": ">=20" }
+}
