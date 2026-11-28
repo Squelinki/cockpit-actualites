@@ -1,6 +1,6 @@
 // Relais des actualités du Cockpit : lit les flux RSS/Atom listés dans
 // sources.json et publie actualites.json (titres, liens, dates et résumés des
-// articles des 80 dernières heures). Exécuté toutes les 2 heures par GitHub
+// articles des 80 dernières heures). Exécuté toutes les 30 minutes par GitHub
 // Actions ; aucune dépendance.
 //
 // Un flux ne montre que ses derniers articles (souvent 20 à 50) : le relais
@@ -11,6 +11,13 @@
 // Si l'adresse d'un flux ne répond plus ou renvoie une page web, le relais
 // cherche le flux annoncé par le site (<link rel="alternate">) et le lit à la
 // place : le résultat reste rangé sous l'adresse d'origine (celle que l'app connaît).
+//
+// Si le site refuse malgré tout (pare-feu anti-robots qui bloque les serveurs
+// de GitHub, flux muet…), ses titres des 3 derniers jours viennent du flux RSS
+// public de la recherche Google News (« site:<domaine> », ou la requête
+// « secours » de la source) ; les liens passent par Google News, qui renvoie
+// vers l'article. Ce flux est réservé à un usage personnel dans un lecteur de
+// flux : c'est l'usage du Cockpit.
 import { readFile, writeFile } from "node:fs/promises";
 
 const FENETRE_MS = 80 * 3_600_000; // la page Actualités remonte jusqu'à 3 jours
@@ -21,6 +28,7 @@ const PARALLELE = 8;
 const TAILLE_MAX = 8 * 1024 * 1024;
 const RESUME_MAX = 320;
 const DATE_MIN = Date.UTC(2000, 0, 1);
+const GOOGLE_NEWS = process.env.RELAIS_GOOGLE_NEWS || "https://news.google.com/rss/search";
 const DEPOT = process.env.GITHUB_REPOSITORY ? `https://github.com/${process.env.GITHUB_REPOSITORY}` : "https://github.com";
 const AGENT = `Mozilla/5.0 (compatible; CockpitActualites/2.0; +${DEPOT})`;
 
@@ -343,6 +351,61 @@ export function avecPrecedent(resultat, precedent, maintenant = Date.now()) {
 }
 
 // ---------------------------------------------------------------------------
+// Secours : Google News
+// ---------------------------------------------------------------------------
+
+/**
+ * Flux Google News d'une source (3 derniers jours, édition de sa langue) : sa
+ * requête « secours » si elle en a une, sinon « site:<domaine du flux> »
+ * (sans www., services., feeds. ni rss.). null si l'adresse est invalide.
+ */
+export function adresseGoogleNews(source, base = GOOGLE_NEWS) {
+  let requete = typeof source?.secours === "string" ? source.secours.trim() : "";
+  if (!requete) {
+    try {
+      requete = `site:${new URL(source.url).hostname.replace(/^(www|services|feeds?|rss)\./i, "")}`;
+    } catch {
+      return null;
+    }
+  }
+  const fr = source.langue === "fr";
+  const parametres = new URLSearchParams({
+    q: `${requete} when:3d`,
+    hl: fr ? "fr" : "en-US",
+    gl: fr ? "FR" : "US",
+    ceid: fr ? "FR:fr" : "US:en",
+  });
+  return `${base}?${parametres}`;
+}
+
+/** Titre Google News sans l'éditeur que Google ajoute à la fin (« Titre - Éditeur »). */
+export function sansEditeur(titre) {
+  const coupure = titre.lastIndexOf(" - ");
+  return coupure > 0 ? titre.slice(0, coupure).trim() : titre;
+}
+
+/**
+ * Articles d'une source via Google News, ou null (aucun article, flux illisible).
+ * Google ne donne ni résumé ni catégorie : titre, lien et date seulement.
+ */
+export async function lireGoogleNews(source, maintenant = Date.now()) {
+  const adresse = adresseGoogleNews(source);
+  if (!adresse) return null;
+  const reponse = await telecharger(adresse);
+  const items = reponse.ok ? analyser(reponse.texte, maintenant) : null;
+  if (!items || items.length === 0) return null;
+  return items.map((item) => ({ title: sansEditeur(item.title), primaryLink: item.primaryLink, publishDate: item.publishDate }));
+}
+
+/** Lecture d'une source : son flux, sinon Google News ; en cas d'échec des deux, l'erreur du flux. */
+export async function lireAvecSecours(source, maintenant = Date.now()) {
+  const resultat = await lireSource(source.url, maintenant);
+  if (resultat.ok) return resultat;
+  const items = await lireGoogleNews(source, maintenant);
+  return items ? { ok: true, items, via: "Google News" } : resultat;
+}
+
+// ---------------------------------------------------------------------------
 // Programme
 // ---------------------------------------------------------------------------
 
@@ -350,6 +413,7 @@ async function principal() {
   const sources = JSON.parse(await readFile(new URL("./sources.json", import.meta.url), "utf8"));
   const urls = [...new Set(sources.map((s) => s.url))];
   const noms = new Map(sources.map((s) => [s.url, s.nom]));
+  const parUrl = new Map(sources.map((s) => [s.url, s]));
   const maintenant = Date.now();
   const precedent = await lirePrecedent();
   const resultats = new Map();
@@ -359,7 +423,7 @@ async function principal() {
       while (suivant < urls.length) {
         const url = urls[suivant];
         suivant += 1;
-        resultats.set(url, avecPrecedent(await lireSource(url, maintenant), precedent[url], maintenant));
+        resultats.set(url, avecPrecedent(await lireAvecSecours(parUrl.get(url), maintenant), precedent[url], maintenant));
       }
     }),
   );
