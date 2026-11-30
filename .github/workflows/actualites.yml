@@ -1,42 +1,69 @@
 name: Actualités du Cockpit
 
 on:
+  # Filet de sécurité seulement : GitHub saute la plupart de ces lectures
+  # programmées (une toutes les 5 à 10 heures constatée fin novembre 2026).
+  # Le rythme de 30 minutes vient du job « Relance dans 30 min » (relance.sh).
   schedule:
-    # Toutes les 30 minutes (à h07 et h37 : GitHub retarde les tâches lancées pile à l'heure).
     - cron: "7,37 * * * *"
   workflow_dispatch:
+    inputs:
+      precedente:
+        description: "Réservé à la relance automatique (laisser vide)"
+        required: false
+        default: ""
+        type: string
   # Relecture immédiate quand le relais ou la liste des sources change.
   push:
     branches-ignore:
       - donnees
     paths:
+      - package.json
       - sources.json
       - relais.mjs
+      - relance.sh
       - .github/workflows/actualites.yml
 
 permissions:
   contents: write
   actions: write
 
-concurrency:
-  group: actualites
-  cancel-in-progress: false
-
 jobs:
-  relais:
+  lecture:
+    name: Lecture des flux
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Une lecture à la fois ; les relances en attente ne bloquent rien.
+    concurrency:
+      group: actualites
+      cancel-in-progress: false
+    outputs:
+      relancer: ${{ steps.etat.outputs.relancer }}
+      fin: ${{ steps.fin.outputs.fin }}
     steps:
       - uses: actions/checkout@v4
+      - name: Relance automatique déjà prévue ?
+        id: etat
+        # En cas de souci ici, la lecture a lieu quand même (sans relance).
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENEMENT: ${{ github.event_name }}
+          PRECEDENTE: ${{ inputs.precedente }}
+        run: bash relance.sh etat
       - uses: actions/setup-node@v4
+        if: steps.etat.outputs.lire != 'non'
         with:
           node-version: 22
       - name: Reprendre la lecture précédente
+        if: steps.etat.outputs.lire != 'non'
         # Les articles déjà vus (moins de 80 heures) restent, même s'ils ont quitté le flux.
         run: git fetch -q --depth 1 origin donnees && git show FETCH_HEAD:actualites.json > precedent.json || echo "Pas encore de lecture précédente."
       - name: Lire les flux
+        if: steps.etat.outputs.lire != 'non'
         run: node relais.mjs
       - name: Publier actualites.json (branche « donnees »)
+        if: steps.etat.outputs.lire != 'non'
         run: |
           # Branche de données sans historique, remplacée à chaque lecture : le
           # dépôt ne grossit pas (le code reste sur la branche principale).
@@ -46,9 +73,34 @@ jobs:
           git -c user.name="relais-actualites" -c user.email="relais-actualites@users.noreply.github.com" \
             commit -q -m "Actualités $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q -f origin HEAD:donnees
+      - name: Fin de la lecture
+        id: fin
+        if: always()
+        run: echo "fin=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Garder la lecture programmée active
         # GitHub suspend les lectures programmées d'un dépôt sans activité depuis 60 jours.
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/actualites.yml/enable" >/dev/null || echo "Réactivation non confirmée (sans conséquence)."
+
+  suite:
+    name: Relance dans 30 min
+    needs: lecture
+    # Même si la lecture a échoué (la suivante réessaie) ; jamais après une annulation.
+    if: ${{ !cancelled() && needs.lecture.outputs.relancer == 'oui' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Minuterie de 30 minutes réglée par actualites.sh : l'attente n'occupe
+    # aucune machine et ne compte pas dans les minutes GitHub.
+    environment: pause-30-min
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: relance.sh
+          sparse-checkout-cone-mode: false
+      - name: Lancer la lecture suivante
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIN: ${{ needs.lecture.outputs.fin }}
+        run: bash relance.sh suite
