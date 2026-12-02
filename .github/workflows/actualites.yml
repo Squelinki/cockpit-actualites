@@ -58,18 +58,25 @@ jobs:
       - name: Reprendre la lecture précédente
         if: steps.etat.outputs.lire != 'non'
         # Les articles déjà vus (moins de 80 heures) restent, même s'ils ont quitté le flux.
-        run: git fetch -q --depth 1 origin donnees && git show FETCH_HEAD:actualites.json > precedent.json || echo "Pas encore de lecture précédente."
+        run: |
+          if git fetch -q --depth 1 origin donnees; then
+            git show FETCH_HEAD:actualites.json > precedent.json || echo "Pas encore d'actualités tech précédentes."
+            git show FETCH_HEAD:actualites-generales.json > precedent-generales.json || echo "Pas encore d'actualités générales précédentes."
+          else
+            echo "Pas encore de lecture précédente."
+          fi
       - name: Lire les flux
         if: steps.etat.outputs.lire != 'non'
         run: node relais.mjs
-      - name: Publier actualites.json (branche « donnees »)
+      - name: Publier les actualités (branche « donnees »)
         if: steps.etat.outputs.lire != 'non'
         run: |
           # Branche de données sans historique, remplacée à chaque lecture : le
           # dépôt ne grossit pas (le code reste sur la branche principale).
+          # actualites.json : tech ; actualites-generales.json : actualités générales.
           git checkout -q --orphan donnees
           git read-tree --empty
-          git add actualites.json
+          git add actualites.json actualites-generales.json
           git -c user.name="relais-actualites" -c user.email="relais-actualites@users.noreply.github.com" \
             commit -q -m "Actualités $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q -f origin HEAD:donnees
