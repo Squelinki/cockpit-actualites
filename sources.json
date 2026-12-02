@@ -558,5 +558,376 @@
     "nom": "Ars Technica",
     "url": "https://feeds.arstechnica.com/arstechnica/index",
     "langue": "en"
+  },
+  {
+    "id": "lemonde-une",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/rss/une.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "figaro-une",
+    "nom": "Le Figaro",
+    "url": "https://www.lefigaro.fr/rss/figaro_actualites.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "liberation-une",
+    "nom": "Libération",
+    "url": "https://www.liberation.fr/arc/outboundfeeds/rss-all/?outputType=xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "franceinfo-une",
+    "nom": "franceinfo",
+    "url": "https://www.francetvinfo.fr/titres.rss",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "leparisien-une",
+    "nom": "Le Parisien",
+    "url": "https://feeds.leparisien.fr/leparisien/rss",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "20minutes-une",
+    "nom": "20 Minutes",
+    "url": "https://www.20minutes.fr/feeds/rss-une.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lacroix-une",
+    "nom": "La Croix",
+    "url": "https://www.la-croix.com/feeds/rss/site.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "bfmtv-une",
+    "nom": "BFMTV",
+    "url": "https://www.bfmtv.com/rss/news-24-7/",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lepoint-une",
+    "nom": "Le Point",
+    "url": "https://www.lepoint.fr/rss.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lemonde-politique",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/politique/rss_full.xml",
+    "langue": "fr",
+    "secours": "site:lemonde.fr/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "figaro-politique",
+    "nom": "Le Figaro",
+    "url": "https://www.lefigaro.fr/rss/figaro_politique.xml",
+    "langue": "fr",
+    "secours": "site:lefigaro.fr/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "franceinfo-politique",
+    "nom": "franceinfo",
+    "url": "https://www.francetvinfo.fr/politique.rss",
+    "langue": "fr",
+    "secours": "site:francetvinfo.fr/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "liberation-politique",
+    "nom": "Libération",
+    "url": "https://www.liberation.fr/arc/outboundfeeds/rss-all/category/politique/?outputType=xml",
+    "langue": "fr",
+    "secours": "site:liberation.fr/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "20minutes-politique",
+    "nom": "20 Minutes",
+    "url": "https://www.20minutes.fr/feeds/rss-politique.xml",
+    "langue": "fr",
+    "secours": "site:20minutes.fr/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "bfmtv-politique",
+    "nom": "BFMTV",
+    "url": "https://www.bfmtv.com/rss/politique/",
+    "langue": "fr",
+    "secours": "site:bfmtv.com/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lepoint-politique",
+    "nom": "Le Point",
+    "url": "https://www.lepoint.fr/politique/rss.xml",
+    "langue": "fr",
+    "secours": "site:lepoint.fr/politique",
+    "rubrique": "generale"
+  },
+  {
+    "id": "publicsenat",
+    "nom": "Public Sénat",
+    "url": "https://www.publicsenat.fr/rss.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "politico-eu",
+    "nom": "Politico Europe",
+    "url": "https://www.politico.eu/feed/",
+    "langue": "en",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lemonde-international",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/international/rss_full.xml",
+    "langue": "fr",
+    "secours": "site:lemonde.fr/international",
+    "rubrique": "generale"
+  },
+  {
+    "id": "figaro-international",
+    "nom": "Le Figaro",
+    "url": "https://www.lefigaro.fr/rss/figaro_international.xml",
+    "langue": "fr",
+    "secours": "site:lefigaro.fr/international",
+    "rubrique": "generale"
+  },
+  {
+    "id": "franceinfo-monde",
+    "nom": "franceinfo",
+    "url": "https://www.francetvinfo.fr/monde.rss",
+    "langue": "fr",
+    "secours": "site:francetvinfo.fr/monde",
+    "rubrique": "generale"
+  },
+  {
+    "id": "france24",
+    "nom": "France 24",
+    "url": "https://www.france24.com/fr/rss",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "rfi",
+    "nom": "RFI",
+    "url": "https://www.rfi.fr/fr/rss",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "courrier-international",
+    "nom": "Courrier international",
+    "url": "https://www.courrierinternational.com/feed/all/rss.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "bbc-world",
+    "nom": "BBC News",
+    "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "langue": "en",
+    "secours": "site:bbc.com/news/world",
+    "rubrique": "generale"
+  },
+  {
+    "id": "guardian-world",
+    "nom": "The Guardian",
+    "url": "https://www.theguardian.com/world/rss",
+    "langue": "en",
+    "secours": "site:theguardian.com/world",
+    "rubrique": "generale"
+  },
+  {
+    "id": "nyt-world",
+    "nom": "The New York Times",
+    "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+    "langue": "en",
+    "rubrique": "generale"
+  },
+  {
+    "id": "aljazeera",
+    "nom": "Al Jazeera",
+    "url": "https://www.aljazeera.com/xml/rss/all.xml",
+    "langue": "en",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lesechos-economie",
+    "nom": "Les Echos",
+    "url": "https://services.lesechos.fr/rss/les-echos-economie.xml",
+    "langue": "fr",
+    "secours": "site:lesechos.fr/economie-france",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lemonde-economie",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/economie/rss_full.xml",
+    "langue": "fr",
+    "secours": "site:lemonde.fr/economie",
+    "rubrique": "generale"
+  },
+  {
+    "id": "figaro-economie",
+    "nom": "Le Figaro",
+    "url": "https://www.lefigaro.fr/rss/figaro_economie.xml",
+    "langue": "fr",
+    "secours": "site:lefigaro.fr/economie",
+    "rubrique": "generale"
+  },
+  {
+    "id": "franceinfo-economie",
+    "nom": "franceinfo",
+    "url": "https://www.francetvinfo.fr/economie.rss",
+    "langue": "fr",
+    "secours": "site:francetvinfo.fr/economie",
+    "rubrique": "generale"
+  },
+  {
+    "id": "bfm-business",
+    "nom": "BFM Business",
+    "url": "https://www.bfmtv.com/rss/economie/",
+    "langue": "fr",
+    "secours": "site:bfmtv.com/economie",
+    "rubrique": "generale"
+  },
+  {
+    "id": "latribune",
+    "nom": "La Tribune",
+    "url": "https://www.latribune.fr/rss/homepage",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "challenges",
+    "nom": "Challenges",
+    "url": "https://www.challenges.fr/rss.xml",
+    "langue": "fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "capital",
+    "nom": "Capital",
+    "url": "https://feed.prismamediadigital.com/v1/cap/rss",
+    "langue": "fr",
+    "secours": "site:capital.fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "bbc-business",
+    "nom": "BBC News",
+    "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+    "langue": "en",
+    "secours": "site:bbc.com/news/business",
+    "rubrique": "generale"
+  },
+  {
+    "id": "guardian-business",
+    "nom": "The Guardian",
+    "url": "https://www.theguardian.com/business/rss",
+    "langue": "en",
+    "secours": "site:theguardian.com/business",
+    "rubrique": "generale"
+  },
+  {
+    "id": "ft",
+    "nom": "Financial Times",
+    "url": "https://www.ft.com/?format=rss",
+    "langue": "en",
+    "rubrique": "generale"
+  },
+  {
+    "id": "lesechos-finance",
+    "nom": "Les Echos",
+    "url": "https://services.lesechos.fr/rss/les-echos-finance-marches.xml",
+    "langue": "fr",
+    "secours": "site:lesechos.fr/finance-marches",
+    "rubrique": "generale"
+  },
+  {
+    "id": "boursorama",
+    "nom": "Boursorama",
+    "url": "https://www.boursorama.com/bourse/actualites/",
+    "langue": "fr",
+    "secours": "site:boursorama.com/bourse/actualites",
+    "rubrique": "generale"
+  },
+  {
+    "id": "investir",
+    "nom": "Investir",
+    "url": "https://investir.lesechos.fr/",
+    "langue": "fr",
+    "secours": "site:investir.lesechos.fr",
+    "rubrique": "generale"
+  },
+  {
+    "id": "zonebourse",
+    "nom": "Zonebourse",
+    "url": "https://www.zonebourse.com/actualite-bourse/",
+    "langue": "fr",
+    "secours": "site:zonebourse.com",
+    "rubrique": "generale"
+  },
+  {
+    "id": "cnbc",
+    "nom": "CNBC",
+    "url": "https://www.cnbc.com/id/10000664/device/rss/rss.html",
+    "langue": "en",
+    "rubrique": "generale"
+  },
+  {
+    "id": "marketwatch",
+    "nom": "MarketWatch",
+    "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+    "langue": "en",
+    "secours": "site:marketwatch.com",
+    "rubrique": "generale"
+  },
+  {
+    "id": "wsj-markets",
+    "nom": "The Wall Street Journal",
+    "url": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
+    "langue": "en",
+    "secours": "site:wsj.com",
+    "rubrique": "generale"
+  },
+  {
+    "id": "yahoo-finance",
+    "nom": "Yahoo Finance",
+    "url": "https://finance.yahoo.com/news/rssindex",
+    "langue": "en",
+    "rubrique": "generale"
+  },
+  {
+    "id": "reuters-business",
+    "nom": "Reuters",
+    "url": "https://www.reuters.com/business/",
+    "langue": "en",
+    "secours": "site:reuters.com/business",
+    "rubrique": "generale"
+  },
+  {
+    "id": "reuters-markets",
+    "nom": "Reuters",
+    "url": "https://www.reuters.com/markets/",
+    "langue": "en",
+    "secours": "site:reuters.com/markets",
+    "rubrique": "generale"
   }
 ]
