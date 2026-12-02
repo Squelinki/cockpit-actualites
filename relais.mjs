@@ -1,7 +1,9 @@
 // Relais des actualités du Cockpit : lit les flux RSS/Atom listés dans
-// sources.json et publie actualites.json (titres, liens, dates et résumés des
-// articles des 80 dernières heures). Exécuté toutes les 30 minutes par GitHub
-// Actions ; aucune dépendance.
+// sources.json et publie actualites.json (actualités tech) et
+// actualites-generales.json (sources dont "rubrique" vaut "generale" : grands
+// quotidiens, politique, international, économie, Bourse) : titres, liens,
+// dates et résumés des articles des 80 dernières heures. Exécuté toutes les
+// 30 minutes par GitHub Actions ; aucune dépendance.
 //
 // Un flux ne montre que ses derniers articles (souvent 20 à 50) : le relais
 // garde aussi ceux de la lecture précédente (precedent.json, s'il existe) tant
@@ -328,9 +330,19 @@ export function fusionner(nouveaux, anciens, maintenant = Date.now()) {
   return sortie.sort((a, b) => Date.parse(b.publishDate) - Date.parse(a.publishDate)).slice(0, MAX_PAR_FLUX);
 }
 
-async function lirePrecedent() {
+// Un fichier publié par rubrique, et sa lecture précédente (copiée par le workflow).
+export const FICHIERS = {
+  tech: { sortie: "actualites.json", precedent: "precedent.json", libelle: "" },
+  generale: { sortie: "actualites-generales.json", precedent: "precedent-generales.json", libelle: "Actualités générales : " },
+};
+
+export function rubriqueDe(source) {
+  return source && source.rubrique === "generale" ? "generale" : "tech";
+}
+
+async function lirePrecedent(fichier) {
   try {
-    const brut = JSON.parse(await readFile(new URL("./precedent.json", import.meta.url), "utf8"));
+    const brut = JSON.parse(await readFile(new URL(`./${fichier}`, import.meta.url), "utf8"));
     return brut && brut.version === 1 && brut.flux && typeof brut.flux === "object" ? brut.flux : {};
   } catch {
     return {};
@@ -415,7 +427,8 @@ async function principal() {
   const noms = new Map(sources.map((s) => [s.url, s.nom]));
   const parUrl = new Map(sources.map((s) => [s.url, s]));
   const maintenant = Date.now();
-  const precedent = await lirePrecedent();
+  const precedent = {};
+  for (const fichier of Object.values(FICHIERS)) Object.assign(precedent, await lirePrecedent(fichier.precedent));
   const resultats = new Map();
   let suivant = 0;
   await Promise.all(
@@ -427,21 +440,21 @@ async function principal() {
       }
     }),
   );
-  // Même ordre que sources.json.
-  const flux = Object.fromEntries(urls.map((url) => [url, resultats.get(url)]));
-  const lues = Object.values(flux).filter((f) => f.ok && !f.erreur);
-  const articles = Object.values(flux).reduce((total, f) => total + (f.ok ? f.items.length : 0), 0);
-  const sortie = {
-    version: 1,
-    genereLe: new Date().toISOString(),
-    bilan: { sources: urls.length, lues: lues.length, articles },
-    flux,
-  };
-  await writeFile(new URL("./actualites.json", import.meta.url), JSON.stringify(sortie) + "\n");
-  console.log(`${lues.length}/${urls.length} flux lus · ${articles} articles des 80 dernières heures`);
-  for (const [url, f] of Object.entries(flux)) {
-    if (!f.ok || f.erreur) console.log(`  ✗ ${noms.get(url) ?? url} — ${f.erreur} (${url})`);
-    else if (f.via) console.log(`  ↪ ${noms.get(url) ?? url} lu via ${f.via}`);
+  // Un fichier par rubrique, toujours écrit (vide si la rubrique n'a pas de source), même ordre que sources.json.
+  const genereLe = new Date().toISOString();
+  for (const [rubrique, fichier] of Object.entries(FICHIERS)) {
+    const urlsRubrique = urls.filter((url) => rubriqueDe(parUrl.get(url)) === rubrique);
+    const flux = Object.fromEntries(urlsRubrique.map((url) => [url, resultats.get(url)]));
+    const lues = Object.values(flux).filter((f) => f.ok && !f.erreur);
+    const articles = Object.values(flux).reduce((total, f) => total + (f.ok ? f.items.length : 0), 0);
+    const sortie = { version: 1, genereLe, bilan: { sources: urlsRubrique.length, lues: lues.length, articles }, flux };
+    await writeFile(new URL(`./${fichier.sortie}`, import.meta.url), JSON.stringify(sortie) + "\n");
+    if (urlsRubrique.length === 0 && rubrique !== "tech") continue;
+    console.log(`${fichier.libelle}${lues.length}/${urlsRubrique.length} flux lus · ${articles} articles des 80 dernières heures`);
+    for (const [url, f] of Object.entries(flux)) {
+      if (!f.ok || f.erreur) console.log(`  ✗ ${noms.get(url) ?? url} — ${f.erreur} (${url})`);
+      else if (f.via) console.log(`  ↪ ${noms.get(url) ?? url} lu via ${f.via}`);
+    }
   }
 }
 
