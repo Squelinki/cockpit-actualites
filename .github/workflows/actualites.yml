@@ -21,6 +21,7 @@ on:
       - package.json
       - sources.json
       - relais.mjs
+      - rappels.mjs
       - relance.sh
       - .github/workflows/actualites.yml
 
@@ -80,6 +81,14 @@ jobs:
           git -c user.name="relais-actualites" -c user.email="relais-actualites@users.noreply.github.com" \
             commit -q -m "Actualités $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q -f origin HEAD:donnees
+      - name: Rappels (notifications du téléphone)
+        # Envoie les rappels dont l'heure est venue ; un souci ici n'empêche pas les actualités.
+        if: always() && steps.etat.outputs.lire != 'non'
+        continue-on-error: true
+        env:
+          RAPPELS_COMPTE: ${{ secrets.RAPPELS_COMPTE }}
+          VAPID_CLES: ${{ secrets.VAPID_CLES }}
+        run: node rappels.mjs
       - name: Fin de la lecture
         id: fin
         if: always()
