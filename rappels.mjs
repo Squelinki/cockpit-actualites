@@ -5,13 +5,16 @@
 // documents espaces/{uid}/rappels/* déposés par l'appli :
 //   plan           notifications à venir (calculées par l'appli) ;
 //   appareil-{id}  abonnements des appareils (adresse du service de notification + clés) ;
-//   etat           écrit ici : dernier passage, envois déjà faits, erreurs.
+//   etat           écrit ici : dernier passage, envois déjà faits, résultat de
+//                  chaque rappel et dernier envoi de chaque appareil (accepté,
+//                  refusé et pourquoi), dernier souci (gardé une semaine).
 // Chaque notification est chiffrée pour l'appareil (RFC 8291, aes128gcm) et
 // signée avec la clé du relais (VAPID, RFC 8292). Aucune dépendance : seulement
 // le module crypto de Node.
 //
 // Le dépôt est public : le journal n'affiche JAMAIS le contenu des rappels,
-// les adresses des appareils ni les clés (seulement des nombres).
+// les noms ou adresses des appareils ni les clés (seulement des nombres et des
+// codes de refus comme « HTTP 403 BadJwtToken »).
 //
 // Secrets (GitHub → Settings → Secrets, posés par actualites.sh) :
 //   RAPPELS_COMPTE  clé JSON du compte de service « cockpit-rappels » ;
@@ -21,6 +24,7 @@ import crypto from "node:crypto";
 const AVANCE_MS = 15 * 60_000; // le relais passe toutes les 30 min : on envoie jusqu'à 15 min en avance
 const RETARD_MAX_MS = 3 * 3600_000; // au-delà, un rappel manqué n'est plus envoyé
 const GARDER_ENVOYES_MS = 3 * 24 * 3600_000;
+const GARDER_ERREUR_MS = 7 * 24 * 3600_000;
 const MAX_PAR_PASSAGE = 10;
 const TTL_SECONDES = 6 * 3600;
 
@@ -80,20 +84,57 @@ export function chiffrer(message, p256dh, auth, { sel = crypto.randomBytes(16), 
   return Buffer.concat([sel, taille, Buffer.from([clePubliqueRelais.length]), clePubliqueRelais, chiffre]);
 }
 
-/** Envoie une notification à un abonnement. Renvoie le code HTTP du service de notification. */
+/** Service de notification d'un abonnement, d'après son adresse (affiché dans l'appli, jamais dans le journal). */
+export function serviceDe(endpoint) {
+  let hote = "";
+  try {
+    hote = new URL(endpoint).hostname.toLowerCase();
+  } catch {
+    return "inconnu";
+  }
+  if (/(^|\.)push\.apple\.com$/.test(hote)) return "Apple";
+  if (/(^|\.)googleapis\.com$/.test(hote)) return "Google";
+  if (/(^|\.)notify\.windows\.com$/.test(hote)) return "Microsoft";
+  if (/(^|\.)mozilla\.(com|org|net)$/.test(hote)) return "Mozilla";
+  return "autre";
+}
+
+/**
+ * Motif d'un refus, lu dans la réponse du service de notification : « reason »
+ * chez Apple (BadJwtToken, VapidPkHashMismatch…), « message » chez Mozilla,
+ * sinon le début du texte. Jamais d'adresse : la réponse peut en citer une.
+ */
+export function motifDuRefus(texte) {
+  let motif = "";
+  try {
+    const json = JSON.parse(texte);
+    motif = [json?.reason, json?.message, json?.error?.message, json?.error].find((v) => typeof v === "string" && v.trim()) ?? "";
+  } catch {
+    motif = String(texte ?? "");
+  }
+  return motif
+    .replace(/<[^>]*>/g, " ")
+    .replace(/https?:\/\/\S+/g, "[adresse]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+}
+
+/** Envoie une notification à un abonnement : code HTTP du service de notification et, en cas de refus, son motif. */
 export async function envoyerPush(abonnement, message, cles, sujet, { tag } = {}) {
   const corps = chiffrer(message, abonnement.keys.p256dh, abonnement.keys.auth);
   const entetes = {
     "Content-Encoding": "aes128gcm",
     "Content-Type": "application/octet-stream",
     TTL: String(TTL_SECONDES),
-    Urgency: "normal",
+    // Rappel attendu à l'heure, même en mode économie d'énergie (RFC 8030 : « high » = alerte à l'heure).
+    Urgency: "high",
     Authorization: `vapid t=${jetonVapid(abonnement.endpoint, cles, sujet)}, k=${cles.publique}`,
   };
   if (tag) entetes.Topic = tag.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
   const reponse = await fetch(abonnement.endpoint, { method: "POST", headers: entetes, body: corps, signal: AbortSignal.timeout(20_000) });
-  await reponse.arrayBuffer().catch(() => undefined);
-  return reponse.status;
+  const texte = await reponse.text().catch(() => "");
+  return { statut: reponse.status, motif: reponse.ok ? "" : motifDuRefus(texte) };
 }
 
 // ---------------------------------------------------------------------------
@@ -220,70 +261,119 @@ export function aEnvoyer(envois, envoyes, maintenant) {
 
 const jourParis = (instant) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(instant));
 
+/** Code de refus court, sans risque pour le journal public (« BadJwtToken » oui, une phrase libre non). */
+const codeJournal = (motif) => (/^[A-Za-z]{3,40}$/.test(motif ?? "") ? ` ${motif}` : "");
+
+/** « d'Apple », « de Google »… (service connu), sinon rien. */
+function duService(service) {
+  if (!["Apple", "Google", "Microsoft", "Mozilla"].includes(service)) return "";
+  return service === "Apple" ? " d'Apple" : ` de ${service}`;
+}
+
+function oublierLesVieux(table, maintenant, champ) {
+  for (const [id, valeur] of Object.entries(table)) {
+    const quand = Date.parse(champ ? valeur?.[champ] : valeur);
+    if (!(quand > maintenant - GARDER_ENVOYES_MS)) delete table[id];
+  }
+}
+
 export async function passage({ compte, cles, sujet, maintenant = Date.now(), journal = console.log }) {
   const jeton = await jetonAcces(compte, maintenant);
   const projet = compte.project_id;
   const espaces = await lireRappels(jeton, projet);
-  const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0 };
+  const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0, refus: new Set() };
+  const iso = new Date(maintenant).toISOString();
   for (const [uid, espace] of espaces) {
     const etat = espace.etat ?? {};
     const envoyes = lireJson(etat.envoyes, {});
+    // Par rappel : combien d'appareils l'ont accepté, refusé, ou avaient un abonnement expiré.
+    const resultats = lireJson(etat.resultats, {});
     const envois = lireJson(espace.plan?.envois, []);
     const abonnements = espace.appareils
-      .map((a) => ({ id: a.id, abonnement: lireJson(a.abonnement, null) }))
+      .map((a) => ({ id: a.id, nom: a.nom, depuis: a.majLe, abonnement: lireJson(a.abonnement, null) }))
       .filter((a) => a.abonnement?.endpoint && a.abonnement?.keys?.p256dh && a.abonnement?.keys?.auth);
     bilan.appareils += abonnements.length;
+    // Détail par appareil (montré dans l'appli) : le dernier envoi est gardé d'un passage à l'autre.
+    const precedents = lireJson(etat.detailAppareils, []);
+    const dernierConnu = new Map((Array.isArray(precedents) ? precedents : []).filter((d) => typeof d?.id === "string").map((d) => [d.id, d.dernier ?? null]));
+    const detail = new Map(
+      abonnements.map((a) => [
+        a.id,
+        {
+          id: a.id,
+          nom: typeof a.nom === "string" && a.nom.trim() ? a.nom.trim().slice(0, 60) : "Appareil",
+          depuis: typeof a.depuis === "string" ? a.depuis : null,
+          service: serviceDe(a.abonnement.endpoint),
+          dernier: dernierConnu.get(a.id) ?? null,
+        },
+      ]),
+    );
     let erreur = null;
     let dernierEnvoi = typeof etat.dernierEnvoi === "string" ? etat.dernierEnvoi : null;
     let envoyesAujourdhui = etat.jourEnvois === jourParis(maintenant) ? Number(etat.envoyesAujourdhui) || 0 : 0;
     const retires = new Set();
     for (const envoi of abonnements.length ? aEnvoyer(envois, envoyes, maintenant) : []) {
       const message = JSON.stringify({ titre: envoi.titre, corps: envoi.corps ?? "", lien: envoi.lien ?? "/", tag: envoi.id });
-      let reussi = false;
+      const resultat = { le: iso, ok: 0, ko: 0, expires: 0 };
       for (const { id, abonnement } of abonnements) {
         if (retires.has(id)) continue;
+        const infos = detail.get(id);
         try {
-          const statut = await envoyerPush(abonnement, message, cles, sujet, { tag: envoi.id });
-          if (statut >= 200 && statut < 300) reussi = true;
+          const { statut, motif } = await envoyerPush(abonnement, message, cles, sujet, { tag: envoi.id });
+          infos.dernier = { le: iso, envoi: envoi.id, statut, motif: motif || null };
+          if (statut >= 200 && statut < 300) resultat.ok += 1;
           else if (statut === 404 || statut === 410) {
             // Abonnement expiré ou retiré par le téléphone : on le supprime.
+            resultat.expires += 1;
             retires.add(id);
             await supprimerDocument(jeton, projet, `espaces/${uid}/rappels/${id}`).catch(() => undefined);
           } else {
-            erreur = `le service de notification a répondu HTTP ${statut}`;
+            resultat.ko += 1;
+            erreur = `le service de notification${duService(infos.service)} a refusé l'envoi à « ${infos.nom} » (HTTP ${statut}${motif ? ` : ${motif}` : ""})`;
             bilan.echecs += 1;
+            bilan.refus.add(`HTTP ${statut}${codeJournal(motif)}`);
           }
         } catch (e) {
-          erreur = `envoi impossible (${String(e?.message ?? e).slice(0, 120)})`;
+          resultat.ko += 1;
+          infos.dernier = { le: iso, envoi: envoi.id, statut: 0, motif: "envoi impossible (réseau)" };
+          erreur = `envoi impossible vers « ${infos.nom} » (${String(e?.message ?? e).replace(/https?:\/\/\S+/g, "[adresse]").slice(0, 120)})`;
           bilan.echecs += 1;
+          bilan.refus.add("réseau");
         }
       }
       // Marqué comme traité même en cas d'échec : pas de rafale au passage suivant.
-      envoyes[envoi.id] = new Date(maintenant).toISOString();
-      if (reussi) {
+      envoyes[envoi.id] = iso;
+      resultats[envoi.id] = resultat;
+      if (resultat.ok > 0) {
         bilan.envoyes += 1;
         envoyesAujourdhui += 1;
-        dernierEnvoi = new Date(maintenant).toISOString();
+        dernierEnvoi = iso;
       }
     }
     bilan.retires += retires.size;
-    for (const [id, quand] of Object.entries(envoyes)) {
-      if (!(Date.parse(quand) > maintenant - GARDER_ENVOYES_MS)) delete envoyes[id];
-    }
-    if (erreur?.includes("http") || erreur?.includes("://")) erreur = "envoi impossible";
+    for (const id of retires) detail.delete(id);
+    oublierLesVieux(envoyes, maintenant);
+    oublierLesVieux(resultats, maintenant, "le");
+    // Dernier souci gardé une semaine (« erreur » ne vaut que pour ce passage).
+    let derniereErreur = erreur ? { le: iso, message: erreur } : lireJson(etat.derniereErreur, null);
+    if (!(typeof derniereErreur?.message === "string" && Date.parse(derniereErreur.le) > maintenant - GARDER_ERREUR_MS)) derniereErreur = null;
     await ecrireDocument(jeton, projet, `espaces/${uid}/rappels/etat`, {
-      dernierPassage: new Date(maintenant).toISOString(),
+      dernierPassage: iso,
       appareils: abonnements.length - retires.size,
       envoyes: JSON.stringify(envoyes),
+      resultats: JSON.stringify(resultats),
+      detailAppareils: JSON.stringify([...detail.values()]),
       envoyesAujourdhui,
       jourEnvois: jourParis(maintenant),
       dernierEnvoi,
       erreur,
+      derniereErreur: derniereErreur ? JSON.stringify(derniereErreur) : null,
     });
   }
+  const refus = bilan.refus.size ? ` (${[...bilan.refus].join(", ")})` : "";
   journal(
     `Rappels : ${bilan.appareils} appareil${bilan.appareils > 1 ? "s" : ""} abonné${bilan.appareils > 1 ? "s" : ""}, ${bilan.envoyes} notification${bilan.envoyes > 1 ? "s" : ""} envoyée${bilan.envoyes > 1 ? "s" : ""}` +
-      `${bilan.echecs ? `, ${bilan.echecs} échec${bilan.echecs > 1 ? "s" : ""}` : ""}${bilan.retires ? `, ${bilan.retires} abonnement${bilan.retires > 1 ? "s" : ""} expiré${bilan.retires > 1 ? "s" : ""} retiré${bilan.retires > 1 ? "s" : ""}` : ""}.`,
+      `${bilan.echecs ? `, ${bilan.echecs} échec${bilan.echecs > 1 ? "s" : ""}${refus}` : ""}${bilan.retires ? `, ${bilan.retires} abonnement${bilan.retires > 1 ? "s" : ""} expiré${bilan.retires > 1 ? "s" : ""} retiré${bilan.retires > 1 ? "s" : ""}` : ""}.`,
   );
   return bilan;
 }
