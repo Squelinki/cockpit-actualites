@@ -929,5 +929,333 @@
     "langue": "en",
     "secours": "site:reuters.com/markets",
     "rubrique": "generale"
+  },
+  {
+    "id": "vogue-fr",
+    "nom": "Vogue France",
+    "url": "https://www.vogue.fr/feed/rss",
+    "langue": "fr",
+    "secours": "site:vogue.fr",
+    "rubrique": "mode"
+  },
+  {
+    "id": "lemonde-mode",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/m-mode/rss_full.xml",
+    "langue": "fr",
+    "secours": "site:lemonde.fr/m-mode",
+    "rubrique": "mode"
+  },
+  {
+    "id": "numero",
+    "nom": "Numéro",
+    "url": "https://www.numero.com/fr/mode",
+    "langue": "fr",
+    "secours": "site:numero.com/fr/mode",
+    "rubrique": "mode"
+  },
+  {
+    "id": "lofficiel",
+    "nom": "L'Officiel",
+    "url": "https://www.lofficiel.com/fashion",
+    "langue": "fr",
+    "secours": "site:lofficiel.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "vogue-us",
+    "nom": "Vogue",
+    "url": "https://www.vogue.com/feed/rss",
+    "langue": "en",
+    "secours": "site:vogue.com/fashion",
+    "rubrique": "mode"
+  },
+  {
+    "id": "guardian-fashion",
+    "nom": "The Guardian",
+    "url": "https://www.theguardian.com/fashion/rss",
+    "langue": "en",
+    "secours": "site:theguardian.com/fashion",
+    "rubrique": "mode"
+  },
+  {
+    "id": "nyt-style",
+    "nom": "The New York Times",
+    "url": "https://rss.nytimes.com/services/xml/rss/nyt/FashionandStyle.xml",
+    "langue": "en",
+    "secours": "site:nytimes.com/section/style",
+    "rubrique": "mode"
+  },
+  {
+    "id": "dazed",
+    "nom": "Dazed",
+    "url": "https://www.dazeddigital.com/rss",
+    "langue": "en",
+    "secours": "site:dazeddigital.com/fashion",
+    "rubrique": "mode"
+  },
+  {
+    "id": "fashionnetwork-fr",
+    "nom": "FashionNetwork",
+    "url": "https://fr.fashionnetwork.com/",
+    "langue": "fr",
+    "secours": "site:fr.fashionnetwork.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "journal-du-luxe",
+    "nom": "Journal du Luxe",
+    "url": "https://journalduluxe.fr/feed/",
+    "langue": "fr",
+    "secours": "site:journalduluxe.fr",
+    "rubrique": "mode"
+  },
+  {
+    "id": "lesechos-luxe",
+    "nom": "Les Echos",
+    "url": "https://www.lesechos.fr/industrie-services/mode-luxe",
+    "langue": "fr",
+    "secours": "site:lesechos.fr/industrie-services/mode-luxe",
+    "rubrique": "mode"
+  },
+  {
+    "id": "fashionunited-fr",
+    "nom": "FashionUnited",
+    "url": "https://fashionunited.fr/",
+    "langue": "fr",
+    "secours": "site:fashionunited.fr",
+    "rubrique": "mode"
+  },
+  {
+    "id": "bof",
+    "nom": "The Business of Fashion",
+    "url": "https://www.businessoffashion.com/",
+    "langue": "en",
+    "secours": "site:businessoffashion.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "wwd",
+    "nom": "WWD",
+    "url": "https://wwd.com/feed/",
+    "langue": "en",
+    "secours": "site:wwd.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "vogue-business",
+    "nom": "Vogue Business",
+    "url": "https://www.voguebusiness.com/feed/rss",
+    "langue": "en",
+    "secours": "site:voguebusiness.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "the-fashion-law",
+    "nom": "The Fashion Law",
+    "url": "https://www.thefashionlaw.com/feed/",
+    "langue": "en",
+    "secours": "site:thefashionlaw.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "elle-fr",
+    "nom": "Elle",
+    "url": "https://www.elle.fr/Mode",
+    "langue": "fr",
+    "secours": "site:elle.fr/Mode",
+    "rubrique": "mode"
+  },
+  {
+    "id": "madame-figaro",
+    "nom": "Madame Figaro",
+    "url": "https://madame.lefigaro.fr/style/",
+    "langue": "fr",
+    "secours": "site:madame.lefigaro.fr",
+    "rubrique": "mode"
+  },
+  {
+    "id": "marie-claire",
+    "nom": "Marie Claire",
+    "url": "https://www.marieclaire.fr/mode/",
+    "langue": "fr",
+    "secours": "site:marieclaire.fr/mode",
+    "rubrique": "mode"
+  },
+  {
+    "id": "glamour-fr",
+    "nom": "Glamour",
+    "url": "https://www.glamourparis.com/feed/rss",
+    "langue": "fr",
+    "secours": "site:glamourparis.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "harpers-bazaar",
+    "nom": "Harper's Bazaar",
+    "url": "https://www.harpersbazaar.com/rss/all.xml/",
+    "langue": "en",
+    "secours": "site:harpersbazaar.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "elle-us",
+    "nom": "Elle US",
+    "url": "https://www.elle.com/rss/all.xml/",
+    "langue": "en",
+    "secours": "site:elle.com/fashion",
+    "rubrique": "mode"
+  },
+  {
+    "id": "hypebeast",
+    "nom": "Hypebeast",
+    "url": "https://hypebeast.com/feed",
+    "langue": "en",
+    "secours": "site:hypebeast.com/fashion",
+    "rubrique": "mode"
+  },
+  {
+    "id": "highsnobiety",
+    "nom": "Highsnobiety",
+    "url": "https://www.highsnobiety.com/feed/",
+    "langue": "en",
+    "secours": "site:highsnobiety.com",
+    "rubrique": "mode"
+  },
+  {
+    "id": "dalloz-actualite",
+    "nom": "Dalloz Actualité",
+    "url": "https://www.dalloz-actualite.fr/",
+    "langue": "fr",
+    "secours": "site:dalloz-actualite.fr",
+    "rubrique": "droit"
+  },
+  {
+    "id": "village-justice",
+    "nom": "Village de la Justice",
+    "url": "https://www.village-justice.com/",
+    "langue": "fr",
+    "secours": "site:village-justice.com",
+    "rubrique": "droit"
+  },
+  {
+    "id": "petit-juriste",
+    "nom": "Le Petit Juriste",
+    "url": "https://www.lepetitjuriste.fr/feed/",
+    "langue": "fr",
+    "secours": "site:lepetitjuriste.fr",
+    "rubrique": "droit"
+  },
+  {
+    "id": "actu-juridique",
+    "nom": "Actu-Juridique",
+    "url": "https://www.actu-juridique.fr/feed/",
+    "langue": "fr",
+    "secours": "site:actu-juridique.fr",
+    "rubrique": "droit"
+  },
+  {
+    "id": "monde-du-droit",
+    "nom": "Le Monde du Droit",
+    "url": "https://www.lemondedudroit.fr/",
+    "langue": "fr",
+    "secours": "site:lemondedudroit.fr",
+    "rubrique": "droit"
+  },
+  {
+    "id": "decideurs-juridiques",
+    "nom": "Décideurs Juridiques",
+    "url": "https://www.magazine-decideurs.com/",
+    "langue": "fr",
+    "secours": "site:magazine-decideurs.com",
+    "rubrique": "droit"
+  },
+  {
+    "id": "lemonde-justice",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/justice/rss_full.xml",
+    "langue": "fr",
+    "secours": "site:lemonde.fr/justice",
+    "rubrique": "droit"
+  },
+  {
+    "id": "franceinfo-justice",
+    "nom": "franceinfo",
+    "url": "https://www.francetvinfo.fr/faits-divers/justice.rss",
+    "langue": "fr",
+    "secours": "site:francetvinfo.fr/faits-divers/justice",
+    "rubrique": "droit"
+  },
+  {
+    "id": "liberation-justice",
+    "nom": "Libération",
+    "url": "https://www.liberation.fr/arc/outboundfeeds/rss-all/category/societe/police-justice/?outputType=xml",
+    "langue": "fr",
+    "secours": "site:liberation.fr/societe/police-justice",
+    "rubrique": "droit"
+  },
+  {
+    "id": "20minutes-justice",
+    "nom": "20 Minutes",
+    "url": "https://www.20minutes.fr/feeds/rss-justice.xml",
+    "langue": "fr",
+    "secours": "site:20minutes.fr/justice",
+    "rubrique": "droit"
+  },
+  {
+    "id": "guardian-law",
+    "nom": "The Guardian",
+    "url": "https://www.theguardian.com/law/rss",
+    "langue": "en",
+    "secours": "site:theguardian.com/law",
+    "rubrique": "droit"
+  },
+  {
+    "id": "reuters-legal",
+    "nom": "Reuters",
+    "url": "https://www.reuters.com/legal/",
+    "langue": "en",
+    "secours": "site:reuters.com/legal",
+    "rubrique": "droit"
+  },
+  {
+    "id": "conseil-constitutionnel",
+    "nom": "Conseil constitutionnel",
+    "url": "https://www.conseil-constitutionnel.fr/",
+    "langue": "fr",
+    "secours": "Conseil constitutionnel décision",
+    "rubrique": "droit"
+  },
+  {
+    "id": "cour-cassation",
+    "nom": "Cour de cassation",
+    "url": "https://www.courdecassation.fr/",
+    "langue": "fr",
+    "secours": "Cour de cassation arrêt",
+    "rubrique": "droit"
+  },
+  {
+    "id": "conseil-etat",
+    "nom": "Conseil d'État",
+    "url": "https://www.conseil-etat.fr/",
+    "langue": "fr",
+    "secours": "Conseil d'Etat décision",
+    "rubrique": "droit"
+  },
+  {
+    "id": "cedh",
+    "nom": "CEDH",
+    "url": "https://www.echr.coe.int/",
+    "langue": "fr",
+    "secours": "Cour européenne des droits de l'homme",
+    "rubrique": "droit"
+  },
+  {
+    "id": "cjue",
+    "nom": "CJUE",
+    "url": "https://curia.europa.eu/",
+    "langue": "fr",
+    "secours": "Cour de justice de l'Union européenne",
+    "rubrique": "droit"
   }
 ]
