@@ -313,7 +313,9 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
     let envoyesAujourdhui = etat.jourEnvois === jourParis(maintenant) ? Number(etat.envoyesAujourdhui) || 0 : 0;
     const retires = new Set();
     for (const envoi of abonnements.length ? aEnvoyer(envois, envoyes, maintenant) : []) {
-      const message = JSON.stringify({ titre: envoi.titre, corps: envoi.corps ?? "", lien: envoi.lien ?? "/", tag: envoi.id });
+      // Icône de l'espace (Maison Alix) : un chemin du site seulement.
+      const icone = typeof envoi.icone === "string" && /^\/icones\/[\w./-]+\.png$/.test(envoi.icone) ? envoi.icone : undefined;
+      const message = JSON.stringify({ titre: envoi.titre, corps: envoi.corps ?? "", lien: envoi.lien ?? "/", tag: envoi.id, icone });
       const resultat = { le: iso, ok: 0, ko: 0, expires: 0 };
       for (const { id, abonnement } of abonnements) {
         if (retires.has(id)) continue;
