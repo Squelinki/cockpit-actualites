@@ -334,10 +334,13 @@ export function fusionner(nouveaux, anciens, maintenant = Date.now()) {
 export const FICHIERS = {
   tech: { sortie: "actualites.json", precedent: "precedent.json", libelle: "" },
   generale: { sortie: "actualites-generales.json", precedent: "precedent-generales.json", libelle: "Actualités générales : " },
+  mode: { sortie: "actualites-mode.json", precedent: "precedent-mode.json", libelle: "Actualités mode : " },
+  droit: { sortie: "actualites-droit.json", precedent: "precedent-droit.json", libelle: "Actualité juridique : " },
 };
 
 export function rubriqueDe(source) {
-  return source && source.rubrique === "generale" ? "generale" : "tech";
+  const rubrique = source && typeof source.rubrique === "string" ? source.rubrique : "";
+  return rubrique && rubrique !== "tech" && Object.hasOwn(FICHIERS, rubrique) ? rubrique : "tech";
 }
 
 async function lirePrecedent(fichier) {
