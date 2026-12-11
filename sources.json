@@ -1015,7 +1015,7 @@
     "nom": "Les Echos",
     "url": "https://www.lesechos.fr/industrie-services/mode-luxe",
     "langue": "fr",
-    "secours": "site:lesechos.fr/industrie-services/mode-luxe",
+    "secours": "site:lesechos.fr luxe",
     "rubrique": "mode"
   },
   {
@@ -1077,17 +1077,17 @@
   {
     "id": "marie-claire",
     "nom": "Marie Claire",
-    "url": "https://www.marieclaire.fr/mode/",
+    "url": "https://www.marieclaire.fr/rss/article/20012",
     "langue": "fr",
-    "secours": "site:marieclaire.fr/mode",
+    "secours": "site:marieclaire.fr mode",
     "rubrique": "mode"
   },
   {
-    "id": "glamour-fr",
-    "nom": "Glamour",
-    "url": "https://www.glamourparis.com/feed/rss",
+    "id": "marie-claire-beaute",
+    "nom": "Marie Claire",
+    "url": "https://www.marieclaire.fr/rss/article/20004",
     "langue": "fr",
-    "secours": "site:glamourparis.com",
+    "secours": "site:marieclaire.fr beauté",
     "rubrique": "mode"
   },
   {
@@ -1111,7 +1111,7 @@
     "nom": "Hypebeast",
     "url": "https://hypebeast.com/feed",
     "langue": "en",
-    "secours": "site:hypebeast.com/fashion",
+    "secours": "site:hypebeast.com",
     "rubrique": "mode"
   },
   {
@@ -1163,11 +1163,11 @@
     "rubrique": "droit"
   },
   {
-    "id": "decideurs-juridiques",
-    "nom": "Décideurs Juridiques",
-    "url": "https://www.magazine-decideurs.com/",
+    "id": "lemonde-impots",
+    "nom": "Le Monde",
+    "url": "https://www.lemonde.fr/impots/rss_full.xml",
     "langue": "fr",
-    "secours": "site:magazine-decideurs.com",
+    "secours": "site:lemonde.fr impôts",
     "rubrique": "droit"
   },
   {
