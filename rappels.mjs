@@ -12,6 +12,16 @@
 // signée avec la clé du relais (VAPID, RFC 8292). Aucune dépendance : seulement
 // le module crypto de Node.
 //
+// « L'essentiel du jour » (modele « essentiel ») : le texte est composé ici, au
+// moment de l'envoi, avec les actualités que relais.mjs vient de lire
+// (actualites*.json, à côté de ce fichier) : pour chaque rubrique choisie dans
+// l'appli (plan.essentiel : flux de la rubrique), l'histoire du jour racontée
+// par le plus de médias. Sans titre à résumer, rien ne part.
+//
+// Le propriétaire (plan.espace « cockpit ») reçoit dans son état un résumé des
+// autres espaces (Maison Alix) : appareils abonnés et dernier envoi de chacun,
+// envois du jour, dernier souci. Jamais le contenu des rappels.
+//
 // Le dépôt est public : le journal n'affiche JAMAIS le contenu des rappels,
 // les noms ou adresses des appareils ni les clés (seulement des nombres et des
 // codes de refus comme « HTTP 403 BadJwtToken »).
@@ -20,6 +30,7 @@
 //   RAPPELS_COMPTE  clé JSON du compte de service « cockpit-rappels » ;
 //   VAPID_CLES      clé privée VAPID (JWK : kty, crv, x, y, d).
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const AVANCE_MS = 15 * 60_000; // le relais passe toutes les 30 min : on envoie jusqu'à 15 min en avance
 const RETARD_MAX_MS = 3 * 3600_000; // au-delà, un rappel manqué n'est plus envoyé
@@ -211,7 +222,7 @@ export async function lireRappels(jeton, projet) {
     const uid = String(entete.name ?? "").split("/").pop();
     if (!uid) continue;
     const rappels = await appelFirestore(jeton, `${base(projet)}/espaces/${encodeURIComponent(uid)}/rappels?pageSize=100`);
-    const espace = { plan: null, etat: null, appareils: [] };
+    const espace = { plan: null, etat: null, appareils: [], essai: /_essai-[a-z0-9-]+$/.test(uid) };
     for (const document of rappels.documents ?? []) {
       const nom = String(document.name ?? "").split("/").pop() ?? "";
       const champs = versJs({ mapValue: { fields: document.fields ?? {} } });
@@ -233,6 +244,171 @@ async function ecrireDocument(jeton, projet, chemin, donnees) {
 
 async function supprimerDocument(jeton, projet, chemin) {
   await appelFirestore(jeton, `${base(projet)}/${chemin}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------------------
+// « L'essentiel du jour » : l'histoire racontée par le plus de médias
+// ---------------------------------------------------------------------------
+
+const FICHIERS_ACTUS = {
+  tech: ["actualites.json", "precedent.json"],
+  generale: ["actualites-generales.json", "precedent-generales.json"],
+  mode: ["actualites-mode.json", "precedent-mode.json"],
+  droit: ["actualites-droit.json", "precedent-droit.json"],
+};
+const FENETRE_ESSENTIEL_MS = 24 * 3600_000;
+const MOTS_VIDES = new Set(
+  (
+    "les des une est sont ont pour par sur sous dans avec sans plus moins tout tous toute toutes apres avant entre contre selon face " +
+    "qui que quoi dont comment pourquoi quand quel quelle quels quelles sera fait faire peut doit vont aux ces son ses leur leurs " +
+    "cette cet notre nos votre vos mais donc car pas non oui deja encore aussi tres bien comme alors ainsi voici ici " +
+    "the and for with from into over after about what when where which who why how this that these those its their they them " +
+    "are was were been has have had will would can could should new says said more most just than then out off you your our " +
+    "video photos photo direct live interview tribune " +
+    // Trop généraux pour dire que deux titres racontent la même histoire.
+    "mode fashion style look looks tendance tendances trend trends beaute beauty selection shopping meilleur meilleure meilleurs " +
+    "best top idee idees cadeau gift gifts noel christmas annee year jour day semaine week ans comment pourquoi voici " +
+    "janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre " +
+    "january february march april june july august september october november december 2025 2026 2027 2028"
+  ).split(" "),
+);
+// Ni promotions, ni guides d'achat, ni jeux : pas des nouvelles.
+const PAS_UNE_NOUVELLE =
+  /(bons? plans?|code promo|black friday|cyber monday|jusqu'?à -?\d+ ?%|\(-\d+ ?%\)|à -\d+ ?%|à moins de \d+ ?€|prix (?:cassé|mini|fou)|horoscope|mots croisés|sudoku|id[ée]es? cadeaux?|cadeaux? de no[ëe]l|calendriers? de l'avent|s[ée]lection shopping|gift guide|best gifts?|on a test[ée]|nos coups de c(?:œ|oe)ur)/i;
+
+/** Mots qui comptent d'un titre : minuscules sans accents, sans mots vides, pluriels simples ramenés au singulier. */
+export function motsDuTitre(titre) {
+  const mots = String(titre)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((m) => m.length >= 3 && !MOTS_VIDES.has(m) && !/^\d{1,2}$/.test(m))
+    .map((m) => (m.length > 4 ? m.replace(/[sx]$/, "") : m));
+  return [...new Set(mots)];
+}
+
+function lireJsonFichier(chemin) {
+  try {
+    return JSON.parse(readFileSync(chemin, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Actualités publiées (et noms des sources) lues sur le disque, une fois par passage. */
+export function lecteurActus(dossier = process.env.RAPPELS_DOSSIER_ACTUS || new URL(".", import.meta.url).pathname) {
+  const base = dossier.endsWith("/") ? dossier : `${dossier}/`;
+  const fichiers = new Map();
+  let sources = null;
+  return {
+    rubrique(rubrique) {
+      if (!fichiers.has(rubrique)) {
+        const noms = FICHIERS_ACTUS[rubrique] ?? [];
+        let donnees = null;
+        for (const nom of noms) {
+          donnees = lireJsonFichier(`${base}${nom}`);
+          if (donnees?.flux) break;
+        }
+        fichiers.set(rubrique, donnees?.flux ?? null);
+      }
+      return fichiers.get(rubrique);
+    },
+    source(url) {
+      if (!sources) {
+        const liste = lireJsonFichier(`${base}sources.json`);
+        sources = new Map(Array.isArray(liste) ? liste.filter((x) => x && typeof x.url === "string").map((x) => [x.url, x]) : []);
+      }
+      const connue = sources.get(url);
+      if (connue) return { nom: String(connue.nom ?? ""), langue: connue.langue === "en" ? "en" : "fr" };
+      try {
+        return { nom: new URL(url).hostname.replace(/^www\./, ""), langue: "fr" };
+      } catch {
+        return { nom: "", langue: "fr" };
+      }
+    },
+  };
+}
+
+function couperTitre(texte, max) {
+  const propre = String(texte).replace(/\s+/g, " ").trim();
+  if (propre.length <= max) return propre;
+  const coupe = propre.slice(0, max - 1);
+  const espace = coupe.lastIndexOf(" ");
+  return `${(espace > max * 0.6 ? coupe.slice(0, espace) : coupe).replace(/[\s,;:.—–-]+$/, "")}…`;
+}
+
+/** Histoires des dernières 24 h d'une rubrique : articles regroupés quand leurs titres partagent l'essentiel de leurs mots. */
+export function histoiresDuJour(articles) {
+  const groupes = [];
+  for (const a of [...articles].sort((x, y) => y.date - x.date)) {
+    let meilleur = null;
+    let note = 0;
+    for (const g of groupes) {
+      const communs = a.mots.filter((m) => g.mots.has(m)).length;
+      const part = communs / Math.max(1, Math.min(a.mots.length, g.mots.size));
+      if (communs >= 2 && part >= 0.4 && part > note) {
+        meilleur = g;
+        note = part;
+      }
+    }
+    if (meilleur) meilleur.articles.push(a);
+    else groupes.push({ mots: new Set(a.mots), articles: [a] });
+  }
+  return groupes
+    .map((g) => ({ ...g, medias: new Set(g.articles.map((a) => a.source)).size, date: Math.max(...g.articles.map((a) => a.date)) }))
+    .sort((x, y) => y.medias - x.medias || y.date - x.date);
+}
+
+/**
+ * Texte de « L'essentiel du jour » : une ligne par histoire retenue
+ * (« 👗 Titre · Le Monde +2 »), ou null s'il n'y a rien à résumer.
+ */
+export function composerEssentiel(config, maintenant, actus = lecteurActus()) {
+  if (!config || !Array.isArray(config.sections)) return null;
+  const parSection = Math.min(3, Math.max(1, Number(config.parSection) || 1));
+  const lignes = [];
+  const dejaDits = [];
+  for (const section of config.sections.slice(0, 5)) {
+    if (!section || typeof section.rubrique !== "string" || !Array.isArray(section.urls)) continue;
+    const flux = actus.rubrique(section.rubrique);
+    if (!flux) continue;
+    const articles = [];
+    for (const url of section.urls.slice(0, 300)) {
+      const f = flux[url];
+      if (!f?.ok || !Array.isArray(f.items)) continue;
+      const { nom, langue } = actus.source(url);
+      for (const item of f.items) {
+        const date = Date.parse(item?.publishDate);
+        const titre = typeof item?.title === "string" ? item.title.replace(/\s+/g, " ").trim() : "";
+        if (!titre || titre.length < 20 || PAS_UNE_NOUVELLE.test(titre)) continue;
+        if (!(date > maintenant - FENETRE_ESSENTIEL_MS && date <= maintenant + 3600_000)) continue;
+        articles.push({ titre, source: nom || "?", langue, date, mots: motsDuTitre(titre) });
+      }
+    }
+    let pris = 0;
+    for (const h of histoiresDuJour(articles)) {
+      if (pris >= parSection) break;
+      const enFrancais = h.articles.filter((a) => a.langue === "fr");
+      if (config.francais && enFrancais.length === 0) continue;
+      const principal = (config.francais ? enFrancais : h.articles)[0];
+      // Une même histoire dans deux rubriques : une seule fois.
+      if (dejaDits.some((mots) => principal.mots.filter((m) => mots.includes(m)).length >= Math.max(2, Math.ceil(principal.mots.length * 0.5)))) continue;
+      dejaDits.push(principal.mots);
+      const autres = h.medias - 1;
+      const emoji = typeof section.emoji === "string" ? section.emoji.slice(0, 4) : "•";
+      lignes.push(`${emoji} ${couperTitre(principal.titre, 110)} · ${principal.source}${autres > 0 ? ` +${autres}` : ""}`);
+      pris += 1;
+    }
+  }
+  return lignes.length ? lignes.join("\n") : null;
+}
+
+/** Configuration de « L'essentiel du jour » déposée par l'appli (plan.essentiel), lue de façon défensive. */
+function lireConfigEssentiel(texte) {
+  const config = lireJson(texte, null);
+  if (!config || typeof config !== "object" || !Array.isArray(config.sections)) return null;
+  return config;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,12 +453,37 @@ function oublierLesVieux(table, maintenant, champ) {
   }
 }
 
-export async function passage({ compte, cles, sujet, maintenant = Date.now(), journal = console.log }) {
+/**
+ * Résumé d'un espace pour le propriétaire : appareils (nom, service, dernier
+ * envoi), envois du jour, dernier envoi accepté, dernier souci. Ni contenu de
+ * rappel, ni adresse, ni heure d'utilisation de l'appli.
+ */
+function resumeEspace(espace, etatEcrit) {
+  return {
+    espace: typeof espace.plan?.espace === "string" ? espace.plan.espace.slice(0, 30) : "inconnu",
+    essai: espace.essai === true,
+    // Dernier envoi : quand, et accepté ou refusé (code et motif) ; jamais quel rappel c'était.
+    appareils: lireJson(etatEcrit.detailAppareils, []).map((a) => ({
+      nom: a.nom,
+      service: a.service,
+      dernier: a.dernier ? { le: a.dernier.le, statut: a.dernier.statut, motif: a.dernier.motif ?? null } : null,
+    })),
+    dernierPassage: etatEcrit.dernierPassage,
+    dernierEnvoi: etatEcrit.dernierEnvoi,
+    envoyesAujourdhui: etatEcrit.envoyesAujourdhui,
+    derniereErreur: lireJson(etatEcrit.derniereErreur, null),
+  };
+}
+
+export async function passage({ compte, cles, sujet, maintenant = Date.now(), journal = console.log, actus = null }) {
   const jeton = await jetonAcces(compte, maintenant);
   const projet = compte.project_id;
   const espaces = await lireRappels(jeton, projet);
   const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0, refus: new Set() };
   const iso = new Date(maintenant).toISOString();
+  // Actualités lues sur le disque seulement si un « essentiel du jour » est à envoyer.
+  let lecteur = actus;
+  const etatsEcrits = new Map();
   for (const [uid, espace] of espaces) {
     const etat = espace.etat ?? {};
     const envoyes = lireJson(etat.envoyes, {});
@@ -315,7 +516,19 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
     for (const envoi of abonnements.length ? aEnvoyer(envois, envoyes, maintenant) : []) {
       // Icône de l'espace (Maison Alix) : un chemin du site seulement.
       const icone = typeof envoi.icone === "string" && /^\/icones\/[\w./-]+\.png$/.test(envoi.icone) ? envoi.icone : undefined;
-      const message = JSON.stringify({ titre: envoi.titre, corps: envoi.corps ?? "", lien: envoi.lien ?? "/", tag: envoi.id, icone });
+      let corps = envoi.corps ?? "";
+      if (envoi.modele === "essentiel") {
+        lecteur ??= lecteurActus();
+        const texte = composerEssentiel(lireConfigEssentiel(espace.plan?.essentiel), maintenant, lecteur);
+        if (!texte) {
+          // Rien à résumer (aucun titre du jour dans ces rubriques) : traité, rien n'est envoyé.
+          envoyes[envoi.id] = iso;
+          resultats[envoi.id] = { le: iso, ok: 0, ko: 0, expires: 0, vide: true };
+          continue;
+        }
+        corps = texte;
+      }
+      const message = JSON.stringify({ titre: envoi.titre, corps, lien: envoi.lien ?? "/", tag: envoi.id, icone });
       const resultat = { le: iso, ok: 0, ko: 0, expires: 0 };
       for (const { id, abonnement } of abonnements) {
         if (retires.has(id)) continue;
@@ -359,7 +572,7 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
     // Dernier souci gardé une semaine (« erreur » ne vaut que pour ce passage).
     let derniereErreur = erreur ? { le: iso, message: erreur } : lireJson(etat.derniereErreur, null);
     if (!(typeof derniereErreur?.message === "string" && Date.parse(derniereErreur.le) > maintenant - GARDER_ERREUR_MS)) derniereErreur = null;
-    await ecrireDocument(jeton, projet, `espaces/${uid}/rappels/etat`, {
+    etatsEcrits.set(uid, {
       dernierPassage: iso,
       appareils: abonnements.length - retires.size,
       envoyes: JSON.stringify(envoyes),
@@ -371,6 +584,13 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
       erreur,
       derniereErreur: derniereErreur ? JSON.stringify(derniereErreur) : null,
     });
+  }
+  // Le propriétaire voit l'état des autres espaces (sans aucun contenu de rappel).
+  const autres = [...espaces].filter(([, e]) => e.plan?.espace !== "cockpit" || e.essai).map(([uid, e]) => resumeEspace(e, etatsEcrits.get(uid)));
+  for (const [uid, etatEcrit] of etatsEcrits) {
+    const espace = espaces.get(uid);
+    const proprietaire = espace.plan?.espace === "cockpit" && !espace.essai;
+    await ecrireDocument(jeton, projet, `espaces/${uid}/rappels/etat`, proprietaire ? { ...etatEcrit, autresEspaces: JSON.stringify(autres) } : etatEcrit);
   }
   const refus = bilan.refus.size ? ` (${[...bilan.refus].join(", ")})` : "";
   journal(
