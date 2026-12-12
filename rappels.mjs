@@ -22,6 +22,11 @@
 // autres espaces (Maison Alix) : appareils abonnés et dernier envoi de chacun,
 // envois du jour, dernier souci. Jamais le contenu des rappels.
 //
+// « Proposer à Samy » (n°33) : les coups de cœur qu'Alix envoie depuis sa
+// wishlist (boîtes partages/{espace}, et partages/essai-{espace} pour les
+// essais du propriétaire) partent en notification vers les appareils du
+// propriétaire, une seule fois chacun (identifiants gardés dans son état).
+//
 // Le dépôt est public : le journal n'affiche JAMAIS le contenu des rappels,
 // les noms ou adresses des appareils ni les clés (seulement des nombres et des
 // codes de refus comme « HTTP 403 BadJwtToken »).
@@ -233,6 +238,48 @@ export async function lireRappels(jeton, projet) {
     if (espace.plan || espace.appareils.length) espaces.set(uid, espace);
   }
   return espaces;
+}
+
+/** Boîtes « Proposer à Samy » : partages/{id} → { id, prenom, essai, propositions }. Aucune boîte : liste vide. */
+export async function lirePartages(jeton, projet) {
+  let liste;
+  try {
+    liste = await appelFirestore(jeton, `${base(projet)}/partages?pageSize=20`);
+  } catch {
+    return [];
+  }
+  const boites = [];
+  for (const document of liste.documents ?? []) {
+    const id = String(document.name ?? "").split("/").pop() ?? "";
+    if (!/^(essai-)?[a-z]+$/.test(id)) continue;
+    const champs = versJs({ mapValue: { fields: document.fields ?? {} } });
+    const propositions = lireJson(champs.propositions, []);
+    boites.push({
+      id,
+      essai: id.startsWith("essai-"),
+      prenom: typeof champs.prenom === "string" && champs.prenom.trim() ? champs.prenom.trim().slice(0, 30) : id.replace(/^essai-/, ""),
+      propositions: Array.isArray(propositions) ? propositions : [],
+    });
+  }
+  return boites;
+}
+
+const FENETRE_PROPOSITIONS_MS = 3 * 24 * 3600_000;
+const MAX_PROPOSITIONS_PAR_PASSAGE = 5;
+
+/** Notification d'un coup de cœur : « Alix a un coup de cœur » + la pièce et son petit mot. */
+export function messageProposition(boite, proposition) {
+  const prenom = boite.prenom.charAt(0).toUpperCase() + boite.prenom.slice(1);
+  const envie = proposition.envie ?? {};
+  const nom = couperTitre(String(envie.nom ?? "une pièce"), 70);
+  const marque = typeof envie.marque === "string" && envie.marque.trim() ? ` · ${couperTitre(envie.marque.trim(), 30)}` : "";
+  const prix = typeof envie.prix === "number" && Number.isFinite(envie.prix) ? ` · ${String(Math.round(envie.prix * 100) / 100).replace(".", ",")} €` : "";
+  const mot = typeof proposition.message === "string" && proposition.message.trim() ? ` « ${couperTitre(proposition.message.trim(), 80)} »` : "";
+  return {
+    titre: boite.essai ? `💌 Essai : un coup de cœur ${/^[aeiouyhàâéèêîïôû]/i.test(prenom) ? "d'" : "de "}${prenom}` : `💌 ${prenom} a un coup de cœur`,
+    corps: `${nom}${marque}${prix}.${mot} Elle aimerait que tu y jettes un œil.`,
+    lien: `/coups-de-coeur?proposition=${encodeURIComponent(String(proposition.id))}`,
+  };
 }
 
 async function ecrireDocument(jeton, projet, chemin, donnees) {
@@ -479,7 +526,7 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
   const jeton = await jetonAcces(compte, maintenant);
   const projet = compte.project_id;
   const espaces = await lireRappels(jeton, projet);
-  const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0, refus: new Set() };
+  const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0, refus: new Set(), coupsDeCoeur: 0 };
   const iso = new Date(maintenant).toISOString();
   // Actualités lues sur le disque seulement si un « essentiel du jour » est à envoyer.
   let lecteur = actus;
@@ -585,6 +632,41 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
       derniereErreur: derniereErreur ? JSON.stringify(derniereErreur) : null,
     });
   }
+  // « Proposer à Samy » : les coups de cœur pas encore transmis partent vers les appareils du propriétaire.
+  const proprietaireUid = [...espaces].find(([, e]) => e.plan?.espace === "cockpit" && !e.essai)?.[0];
+  if (proprietaireUid && etatsEcrits.has(proprietaireUid)) {
+    const espace = espaces.get(proprietaireUid);
+    const etatEcrit = etatsEcrits.get(proprietaireUid);
+    const deja = lireJson(espace.etat?.propositionsNotifiees, []);
+    const notifiees = new Set(Array.isArray(deja) ? deja.filter((id) => typeof id === "string") : []);
+    const abonnements = espace.appareils
+      .map((a) => ({ id: a.id, abonnement: lireJson(a.abonnement, null) }))
+      .filter((a) => a.abonnement?.endpoint && a.abonnement?.keys?.p256dh && a.abonnement?.keys?.auth);
+    const boites = abonnements.length ? await lirePartages(jeton, projet) : [];
+    let transmises = 0;
+    for (const boite of boites) {
+      for (const proposition of boite.propositions) {
+        const id = typeof proposition?.id === "string" ? proposition.id : "";
+        const le = Date.parse(proposition?.le ?? "");
+        if (!id || notifiees.has(id) || !(le > maintenant - FENETRE_PROPOSITIONS_MS) || transmises >= MAX_PROPOSITIONS_PAR_PASSAGE) continue;
+        const message = JSON.stringify({ ...messageProposition(boite, proposition), tag: `proposition-${id}` });
+        let ok = 0;
+        for (const { abonnement } of abonnements) {
+          try {
+            const { statut } = await envoyerPush(abonnement, message, cles, sujet, { tag: `p${id}` });
+            if (statut >= 200 && statut < 300) ok += 1;
+          } catch {
+            // Appareil injoignable : les rappels du passage suivant le signaleront.
+          }
+        }
+        // Transmise une seule fois, même si un appareil a refusé : pas de rafale.
+        notifiees.add(id);
+        transmises += 1;
+        if (ok > 0) bilan.coupsDeCoeur += 1;
+      }
+    }
+    etatsEcrits.set(proprietaireUid, { ...etatEcrit, propositionsNotifiees: JSON.stringify([...notifiees].slice(-300)) });
+  }
   // Le propriétaire voit l'état des autres espaces (sans aucun contenu de rappel).
   const autres = [...espaces].filter(([, e]) => e.plan?.espace !== "cockpit" || e.essai).map(([uid, e]) => resumeEspace(e, etatsEcrits.get(uid)));
   for (const [uid, etatEcrit] of etatsEcrits) {
@@ -595,7 +677,8 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
   const refus = bilan.refus.size ? ` (${[...bilan.refus].join(", ")})` : "";
   journal(
     `Rappels : ${bilan.appareils} appareil${bilan.appareils > 1 ? "s" : ""} abonné${bilan.appareils > 1 ? "s" : ""}, ${bilan.envoyes} notification${bilan.envoyes > 1 ? "s" : ""} envoyée${bilan.envoyes > 1 ? "s" : ""}` +
-      `${bilan.echecs ? `, ${bilan.echecs} échec${bilan.echecs > 1 ? "s" : ""}${refus}` : ""}${bilan.retires ? `, ${bilan.retires} abonnement${bilan.retires > 1 ? "s" : ""} expiré${bilan.retires > 1 ? "s" : ""} retiré${bilan.retires > 1 ? "s" : ""}` : ""}.`,
+      `${bilan.echecs ? `, ${bilan.echecs} échec${bilan.echecs > 1 ? "s" : ""}${refus}` : ""}${bilan.retires ? `, ${bilan.retires} abonnement${bilan.retires > 1 ? "s" : ""} expiré${bilan.retires > 1 ? "s" : ""} retiré${bilan.retires > 1 ? "s" : ""}` : ""}` +
+      `${bilan.coupsDeCoeur ? `, ${bilan.coupsDeCoeur} coup${bilan.coupsDeCoeur > 1 ? "s" : ""} de cœur transmis` : ""}.`,
   );
   return bilan;
 }
