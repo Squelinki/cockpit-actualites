@@ -412,12 +412,17 @@ export async function lireGoogleNews(source, maintenant = Date.now()) {
   return items.map((item) => ({ title: sansEditeur(item.title), primaryLink: item.primaryLink, publishDate: item.publishDate }));
 }
 
-/** Lecture d'une source : son flux, sinon Google News ; en cas d'échec des deux, l'erreur du flux. */
+/**
+ * Lecture d'une source : son flux, sinon Google News ; en cas d'échec des deux,
+ * l'erreur du flux. Source « secoursSiVide » (n°33, ELLE) : un flux lu mais
+ * sans aucun article des 80 dernières heures (flux figé) passe aussi par Google News.
+ */
 export async function lireAvecSecours(source, maintenant = Date.now()) {
   const resultat = await lireSource(source.url, maintenant);
-  if (resultat.ok) return resultat;
+  if (resultat.ok && !(source?.secoursSiVide === true && resultat.items.length === 0)) return resultat;
   const items = await lireGoogleNews(source, maintenant);
-  return items ? { ok: true, items, via: "Google News" } : resultat;
+  if (items) return { ok: true, items, via: resultat.ok ? "Google News (son flux n'avait aucun article récent)" : "Google News" };
+  return resultat;
 }
 
 // ---------------------------------------------------------------------------
