@@ -931,6 +931,15 @@
     "rubrique": "generale"
   },
   {
+    "id": "elle-fr",
+    "nom": "Elle",
+    "url": "https://cdn-elle.ladmedia.fr/var/plain_site/storage/flux_rss/fluxMode.xml",
+    "langue": "fr",
+    "secours": "site:elle.fr mode",
+    "secoursSiVide": true,
+    "rubrique": "mode"
+  },
+  {
     "id": "vogue-fr",
     "nom": "Vogue France",
     "url": "https://www.vogue.fr/feed/rss",
@@ -1056,14 +1065,6 @@
     "url": "https://www.thefashionlaw.com/feed/",
     "langue": "en",
     "secours": "site:thefashionlaw.com",
-    "rubrique": "mode"
-  },
-  {
-    "id": "elle-fr",
-    "nom": "Elle",
-    "url": "https://www.elle.fr/Mode",
-    "langue": "fr",
-    "secours": "site:elle.fr/Mode",
     "rubrique": "mode"
   },
   {
