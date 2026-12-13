@@ -27,6 +27,14 @@
 // essais du propriétaire) partent en notification vers les appareils du
 // propriétaire, une seule fois chacun (identifiants gardés dans son état).
 //
+// Nouvelle version de l'appli (n°34) : chaque espace dépose dans son plan
+// l'adresse de son site (plan.site) et son choix (plan.miseAJour). Le relais
+// lit la version en ligne (/version.json : empreinte, n°, nouveautés par
+// espace) et l'annonce, une seule fois, à chaque appareil abonné qui ne l'a pas
+// encore (appareil.version, déposée par l'appli). Toucher la notification
+// ouvre l'appli, qui installe la nouvelle version. Pas pour les dossiers
+// d'essai du propriétaire (ses appareils reçoivent déjà celle du Cockpit).
+//
 // Le dépôt est public : le journal n'affiche JAMAIS le contenu des rappels,
 // les noms ou adresses des appareils ni les clés (seulement des nombres et des
 // codes de refus comme « HTTP 403 BadJwtToken »).
@@ -522,11 +530,62 @@ function resumeEspace(espace, etatEcrit) {
   };
 }
 
+const NOMS_ESPACES = { cockpit: "Le Cockpit", alix: "Maison Alix" };
+const ICONES_ESPACES = { alix: "/icones/alix/icone-192.png" };
+
+/** Adresse d'un site acceptée pour /version.json : https (http seulement en local, pour les tests). */
+export function siteValide(site) {
+  if (typeof site !== "string" || site.length > 100) return null;
+  return /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}$/.test(site) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(site) ? site : null;
+}
+
+/** Version en ligne d'un site ({ empreinte, numero, cockpit, alix }), ou null (absente, illisible, réseau). */
+export async function lireVersionEnLigne(site, { delaiMs = 10_000 } = {}) {
+  try {
+    const reponse = await fetch(`${site}/version.json?t=${Date.now()}`, { signal: AbortSignal.timeout(delaiMs), redirect: "error" });
+    if (!reponse.ok) return null;
+    const texte = await reponse.text();
+    if (texte.length > 4000) return null;
+    const v = JSON.parse(texte);
+    if (typeof v?.empreinte !== "string" || !/^[0-9a-f]{8,64}$/.test(v.empreinte)) return null;
+    const phrase = (x) => (typeof x === "string" ? x.trim().slice(0, 160) : "");
+    return {
+      empreinte: v.empreinte,
+      numero: Number.isInteger(v.numero) && v.numero > 0 && v.numero < 100000 ? v.numero : null,
+      cockpit: phrase(v.cockpit),
+      alix: phrase(v.alix),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Notification « nouvelle version » d'un espace. */
+export function messageMiseAJour(espace, version) {
+  const nom = NOMS_ESPACES[espace] ?? "L'appli";
+  const nouveautes = version[espace] || "";
+  const debut = version.numero ? `Mise à jour n°${version.numero}` : "Nouvelle version";
+  const corps = `${debut}${nouveautes ? ` : ${nouveautes.charAt(0).toLowerCase()}${nouveautes.slice(1)}` : "."}`;
+  return {
+    titre: `${nom} : nouvelle version disponible`,
+    corps: `${corps.replace(/[.\s]*$/, ".")} Touche pour l'installer.`,
+    lien: "/?maj=1",
+    tag: "mise-a-jour",
+    ...(ICONES_ESPACES[espace] ? { icone: ICONES_ESPACES[espace] } : {}),
+  };
+}
+
 export async function passage({ compte, cles, sujet, maintenant = Date.now(), journal = console.log, actus = null }) {
   const jeton = await jetonAcces(compte, maintenant);
   const projet = compte.project_id;
   const espaces = await lireRappels(jeton, projet);
-  const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0, refus: new Set(), coupsDeCoeur: 0 };
+  const bilan = { espaces: espaces.size, appareils: 0, envoyes: 0, echecs: 0, retires: 0, refus: new Set(), coupsDeCoeur: 0, versions: 0 };
+  // Version en ligne de chaque site, lue une fois par passage.
+  const versions = new Map();
+  const versionDe = (site) => {
+    if (!versions.has(site)) versions.set(site, lireVersionEnLigne(site));
+    return versions.get(site);
+  };
   const iso = new Date(maintenant).toISOString();
   // Actualités lues sur le disque seulement si un « essentiel du jour » est à envoyer.
   let lecteur = actus;
@@ -538,7 +597,7 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
     const resultats = lireJson(etat.resultats, {});
     const envois = lireJson(espace.plan?.envois, []);
     const abonnements = espace.appareils
-      .map((a) => ({ id: a.id, nom: a.nom, depuis: a.majLe, abonnement: lireJson(a.abonnement, null) }))
+      .map((a) => ({ id: a.id, nom: a.nom, depuis: a.majLe, version: typeof a.version === "string" ? a.version : null, abonnement: lireJson(a.abonnement, null) }))
       .filter((a) => a.abonnement?.endpoint && a.abonnement?.keys?.p256dh && a.abonnement?.keys?.auth);
     bilan.appareils += abonnements.length;
     // Détail par appareil (montré dans l'appli) : le dernier envoi est gardé d'un passage à l'autre.
@@ -612,6 +671,50 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
         dernierEnvoi = iso;
       }
     }
+    // Nouvelle version en ligne : annoncée une fois à chaque appareil qui ne l'a pas encore.
+    const precedentesVersions = lireJson(etat.versionsAnnoncees, {});
+    let versionsAnnoncees = precedentesVersions && typeof precedentesVersions === "object" && !Array.isArray(precedentesVersions) ? precedentesVersions : {};
+    const site = siteValide(espace.plan?.site);
+    const espaceVersion = espace.plan?.espace === "alix" ? "alix" : "cockpit";
+    if (!espace.essai && site && espace.plan?.miseAJour !== false && abonnements.length) {
+      const enLigne = await versionDe(site);
+      if (enLigne) {
+        const suivantes = {};
+        for (const { id, abonnement, version } of abonnements) {
+          if (retires.has(id)) continue;
+          // Déjà sur cette version, ou déjà prévenu : rien.
+          if (version === enLigne.empreinte || versionsAnnoncees[id] === enLigne.empreinte) {
+            suivantes[id] = enLigne.empreinte;
+            continue;
+          }
+          const infos = detail.get(id);
+          const message = JSON.stringify(messageMiseAJour(espaceVersion, enLigne));
+          try {
+            const { statut, motif } = await envoyerPush(abonnement, message, cles, sujet, { tag: "mise-a-jour" });
+            infos.dernier = { le: iso, envoi: "mise-a-jour", statut, motif: motif || null };
+            if (statut >= 200 && statut < 300) {
+              bilan.versions += 1;
+              dernierEnvoi = iso;
+            } else if (statut === 404 || statut === 410) {
+              retires.add(id);
+              await supprimerDocument(jeton, projet, `espaces/${uid}/rappels/${id}`).catch(() => undefined);
+              continue;
+            } else {
+              erreur = `le service de notification${duService(infos.service)} a refusé l'annonce de la nouvelle version à « ${infos.nom} » (HTTP ${statut}${motif ? ` : ${motif}` : ""})`;
+              bilan.echecs += 1;
+              bilan.refus.add(`HTTP ${statut}${codeJournal(motif)}`);
+            }
+          } catch {
+            infos.dernier = { le: iso, envoi: "mise-a-jour", statut: 0, motif: "envoi impossible (réseau)" };
+            bilan.echecs += 1;
+            bilan.refus.add("réseau");
+          }
+          // Annoncée une seule fois, même en cas d'échec : pas de rafale au passage suivant.
+          suivantes[id] = enLigne.empreinte;
+        }
+        versionsAnnoncees = suivantes;
+      }
+    }
     bilan.retires += retires.size;
     for (const id of retires) detail.delete(id);
     oublierLesVieux(envoyes, maintenant);
@@ -630,6 +733,7 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
       dernierEnvoi,
       erreur,
       derniereErreur: derniereErreur ? JSON.stringify(derniereErreur) : null,
+      versionsAnnoncees: JSON.stringify(versionsAnnoncees),
     });
   }
   // « Proposer à Samy » : les coups de cœur pas encore transmis partent vers les appareils du propriétaire.
@@ -649,6 +753,11 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
         const id = typeof proposition?.id === "string" ? proposition.id : "";
         const le = Date.parse(proposition?.le ?? "");
         if (!id || notifiees.has(id) || !(le > maintenant - FENETRE_PROPOSITIONS_MS) || transmises >= MAX_PROPOSITIONS_PAR_PASSAGE) continue;
+        // Déjà vue (ou retirée) dans le Cockpit avant ce passage : plus rien à annoncer.
+        if (typeof proposition?.vueLe === "string" && proposition.vueLe) {
+          notifiees.add(id);
+          continue;
+        }
         const message = JSON.stringify({ ...messageProposition(boite, proposition), tag: `proposition-${id}` });
         let ok = 0;
         for (const { abonnement } of abonnements) {
@@ -678,7 +787,8 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
   journal(
     `Rappels : ${bilan.appareils} appareil${bilan.appareils > 1 ? "s" : ""} abonné${bilan.appareils > 1 ? "s" : ""}, ${bilan.envoyes} notification${bilan.envoyes > 1 ? "s" : ""} envoyée${bilan.envoyes > 1 ? "s" : ""}` +
       `${bilan.echecs ? `, ${bilan.echecs} échec${bilan.echecs > 1 ? "s" : ""}${refus}` : ""}${bilan.retires ? `, ${bilan.retires} abonnement${bilan.retires > 1 ? "s" : ""} expiré${bilan.retires > 1 ? "s" : ""} retiré${bilan.retires > 1 ? "s" : ""}` : ""}` +
-      `${bilan.coupsDeCoeur ? `, ${bilan.coupsDeCoeur} coup${bilan.coupsDeCoeur > 1 ? "s" : ""} de cœur transmis` : ""}.`,
+      `${bilan.coupsDeCoeur ? `, ${bilan.coupsDeCoeur} coup${bilan.coupsDeCoeur > 1 ? "s" : ""} de cœur transmis` : ""}` +
+      `${bilan.versions ? `, nouvelle version annoncée à ${bilan.versions} appareil${bilan.versions > 1 ? "s" : ""}` : ""}.`,
   );
   return bilan;
 }
