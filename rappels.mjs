@@ -530,7 +530,7 @@ function resumeEspace(espace, etatEcrit) {
   };
 }
 
-const NOMS_ESPACES = { cockpit: "Le Cockpit", alix: "Maison Alix" };
+const NOMS_ESPACES = { cockpit: "Le Cockpit", alix: "Le QG" };
 const ICONES_ESPACES = { alix: "/icones/alix/icone-192.png" };
 
 /** Adresse d'un site acceptée pour /version.json : https (http seulement en local, pour les tests). */
