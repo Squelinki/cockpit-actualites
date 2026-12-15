@@ -467,6 +467,42 @@ function lireConfigEssentiel(texte) {
 }
 
 // ---------------------------------------------------------------------------
+// « Nouvelles offres d'emploi » (Mon futur job, Cockpit seulement)
+// ---------------------------------------------------------------------------
+
+const DRAPEAUX = { FR: "🇫🇷", GB: "🇬🇧", US: "🇺🇸", IE: "🇮🇪", CA: "🇨🇦", CH: "🇨🇭", NL: "🇳🇱", DE: "🇩🇪", ES: "🇪🇸", SG: "🇸🇬" };
+
+/**
+ * Texte de la notification des nouvelles offres (modele « emplois ») : les
+ * offres trouvées par emplois.mjs depuis la notification précédente (etat.recents
+ * de espaces/{uid}/emplois/etat), Apple d'abord. Null : rien de neuf.
+ */
+export function composerEmplois(recentsBruts, depuis) {
+  const liste = lireJson(recentsBruts, []);
+  if (!Array.isArray(liste)) return null;
+  const neuves = liste.filter((r) => r && typeof r.t === "string" && typeof r.le === "string" && (!depuis || r.le > depuis));
+  if (!neuves.length) return null;
+  const apple = neuves.filter((r) => r.a === 1);
+  const tete = [...apple, ...neuves.filter((r) => r.a !== 1)].slice(0, 3);
+  const lignes = tete.map((r) => `${DRAPEAUX[r.p] ?? "•"} ${couperTitre(String(r.e ?? ""), 24)} : ${couperTitre(r.t, 60)}`);
+  const reste = neuves.length - tete.length;
+  return {
+    titre: apple.length ? `🍎 ${apple.length > 1 ? `${apple.length} offres Apple` : "Une offre Apple"} parmi tes nouvelles offres` : `💼 ${neuves.length} nouvelle${neuves.length > 1 ? "s" : ""} offre${neuves.length > 1 ? "s" : ""} pour toi`,
+    corps: `${lignes.join("\n")}${reste > 0 ? `\n+ ${reste} autre${reste > 1 ? "s" : ""}` : ""}`,
+    dernier: neuves.map((r) => r.le).sort().pop(),
+  };
+}
+
+async function lireEtatEmplois(jeton, projet, uid) {
+  try {
+    const document = await appelFirestore(jeton, `${base(projet)}/espaces/${encodeURIComponent(uid)}/emplois/etat`);
+    return versJs({ mapValue: { fields: document.fields ?? {} } });
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Passage du relais
 // ---------------------------------------------------------------------------
 
@@ -560,6 +596,11 @@ export async function lireVersionEnLigne(site, { delaiMs = 10_000 } = {}) {
   }
 }
 
+/** Vrai quand la version en ligne n'a aucune nouveauté pour cet espace (texte vide) : pas d'annonce. */
+export function rienPourCetEspace(version, espace) {
+  return typeof version?.[espace] === "string" && version[espace].trim() === "";
+}
+
 /** Notification « nouvelle version » d'un espace. */
 export function messageMiseAJour(espace, version) {
   const nom = NOMS_ESPACES[espace] ?? "L'appli";
@@ -619,6 +660,7 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
     let dernierEnvoi = typeof etat.dernierEnvoi === "string" ? etat.dernierEnvoi : null;
     let envoyesAujourdhui = etat.jourEnvois === jourParis(maintenant) ? Number(etat.envoyesAujourdhui) || 0 : 0;
     const retires = new Set();
+    let emploisNotifieLe = typeof etat.emploisNotifieLe === "string" ? etat.emploisNotifieLe : null;
     for (const envoi of abonnements.length ? aEnvoyer(envois, envoyes, maintenant) : []) {
       // Icône de l'espace (Maison Alix) : un chemin du site seulement.
       const icone = typeof envoi.icone === "string" && /^\/icones\/[\w./-]+\.png$/.test(envoi.icone) ? envoi.icone : undefined;
@@ -634,7 +676,21 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
         }
         corps = texte;
       }
-      const message = JSON.stringify({ titre: envoi.titre, corps, lien: envoi.lien ?? "/", tag: envoi.id, icone });
+      let titre = envoi.titre;
+      if (envoi.modele === "emplois") {
+        // Jamais pour un espace invité ni un dossier d'essai : la recherche d'emploi est celle du propriétaire.
+        const etatEmplois = espace.plan?.espace === "cockpit" && !espace.essai ? await lireEtatEmplois(jeton, projet, uid) : null;
+        const offres = etatEmplois ? composerEmplois(etatEmplois.recents, emploisNotifieLe) : null;
+        if (!offres) {
+          envoyes[envoi.id] = iso;
+          resultats[envoi.id] = { le: iso, ok: 0, ko: 0, expires: 0, vide: true };
+          continue;
+        }
+        titre = offres.titre;
+        corps = offres.corps;
+        emploisNotifieLe = offres.dernier;
+      }
+      const message = JSON.stringify({ titre, corps, lien: envoi.lien ?? "/", tag: envoi.id, icone });
       const resultat = { le: iso, ok: 0, ko: 0, expires: 0 };
       for (const { id, abonnement } of abonnements) {
         if (retires.has(id)) continue;
@@ -682,8 +738,9 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
         const suivantes = {};
         for (const { id, abonnement, version } of abonnements) {
           if (retires.has(id)) continue;
-          // Déjà sur cette version, ou déjà prévenu : rien.
-          if (version === enLigne.empreinte || versionsAnnoncees[id] === enLigne.empreinte) {
+          // Déjà sur cette version, ou déjà prévenu, ou rien de neuf pour cet espace
+          // (nouveautés vides : la version arrive à la prochaine ouverture, sans notification).
+          if (version === enLigne.empreinte || versionsAnnoncees[id] === enLigne.empreinte || rienPourCetEspace(enLigne, espaceVersion)) {
             suivantes[id] = enLigne.empreinte;
             continue;
           }
@@ -734,6 +791,7 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
       erreur,
       derniereErreur: derniereErreur ? JSON.stringify(derniereErreur) : null,
       versionsAnnoncees: JSON.stringify(versionsAnnoncees),
+      emploisNotifieLe,
     });
   }
   // « Proposer à Samy » : les coups de cœur pas encore transmis partent vers les appareils du propriétaire.
