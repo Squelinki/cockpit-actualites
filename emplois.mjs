@@ -1,0 +1,1024 @@
+// Offres d'emploi du Cockpit (« Mon futur job ») : recherche continue.
+//
+// Lancé par le workflow à chaque passage du relais (toutes les 30 minutes),
+// mais ne cherche vraiment que toutes les 6 heures (ou quand l'appli le
+// demande : bouton « Chercher maintenant », critères modifiés).
+//
+// Lit dans Firestore, avec le compte de service du relais (celui des rappels),
+// les critères déposés par l'appli : espaces/{uid}/emplois/criteres (pays,
+// familles de postes, mots en plus ou à exclure, entreprises ajoutées). Lit
+// ensuite les pages carrières publiques des entreprises de
+// emplois-sources.json (et de celles ajoutées dans l'appli) par les accès
+// publics prévus pour afficher leurs offres (Greenhouse, Lever, Ashby,
+// SmartRecruiters, Workable, Recruitee, Workday, Eightfold, Apple, Amazon,
+// Google, The Muse). Une entreprise sans plateforme connue est cherchée sur
+// chacune (découverte gardée dans l'état).
+//
+// Garde toutes les offres marketing, ventes et proches (aucun tri caché :
+// seules les offres hors des pays choisis sont écartées, et comptées), puis
+// les range dans espaces/{uid}/emplois/offres-{n} (lots d'environ 850 Ko) et
+// écrit le bilan dans espaces/{uid}/emplois/etat : sources lues ou en échec,
+// nouvelles offres (pour la notification du matin, composée par rappels.mjs).
+//
+// Le dépôt est public : le journal n'affiche QUE des nombres (jamais un nom
+// d'entreprise, un critère ou une offre).
+
+import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
+import { jetonAcces, versFirestore, versJs } from "./rappels.mjs";
+
+const URL_FIRESTORE = process.env.RAPPELS_URL_FIRESTORE || "https://firestore.googleapis.com/v1";
+export const INTERVALLE_MS = 6 * 3600_000;
+const DELAI_REQUETE_MS = 15_000;
+const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 14 * 60_000;
+const CONCURRENCE = 8;
+export const MAX_OFFRES = 6000;
+const TAILLE_LOT = 850_000;
+const MAX_LOTS = 10;
+const GARDER_SI_ECHEC_MS = 21 * 24 * 3600_000;
+const REDECOUVRIR_MS = 7 * 24 * 3600_000;
+const RECENTS_MAX = 300;
+const NAVIGATEUR = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const PAUSE = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// Classement des postes
+// ---------------------------------------------------------------------------
+
+const RE_MARKETING =
+  /\b(marketing|marketeur|marketer|brand|branding|growth|demand gen(eration)?|go[- ]to[- ]market|gtm|campaigns?|content (strategist|strategy|manager|marketing|lead|creator|producer)|social media|community (manager|lead|specialist)|communications?|comms|public relations|pr (manager|specialist|lead|director)|events? (manager|marketing|lead|specialist|producer)|[ée]v[ée]nementiel|influencer|influence|crm|lifecycle|user acquisition|seo|sem|paid (media|social|search)|performance marketing|media (planner|buyer|manager)|advertising|copywriter|creative strateg\w*|market research|consumer insights?|insights (manager|analyst|lead)|product marketing|pmm|field marketing|channel marketing|partner marketing|evangelist|developer relations|devrel|e-?commerce|merchandis\w*|chef de produit|chef de projet marketing|charg[ée]e? de (communication|marketing)|responsable (marketing|communication)|storytelling|launch)\b/i;
+const RE_VENTES =
+  /\b(sales|account executive|account manager|account director|key account|business development|business developer|bdr|sdr|partnerships?|partner (manager|development|success|lead)|alliances?|channel (manager|sales|partner|account)|customer success|client (partner|director|executive|manager)|commercial|commerciale|ing[ée]nieure? commerciale?|presales|pre-sales|solutions? (consultant|specialist|executive)|territory|inside sales|revenue|business (pro|expert)|retail (specialist|expert|business)|charg[ée]e? d'affaires|grands comptes|vente|ventes)\b/i;
+const RE_PROCHE =
+  /\b(strategy (&|and) operations|strategy and ops|business operations|bizops|go-to-market operations|gtm (operations|programs?|strategy)|programme? manager,? (marketing|business|sales|partner)|business (analyst|strategy)|chef de projet|product launch)\b/i;
+// Postes sans rapport, même si un mot plus haut y figure (« Talent Acquisition », « Communications Engineer »…).
+const RE_HORS_SUJET =
+  /\b(talent acquisition|recruit(er|ing|ment)|software|engineer(ing)?|developer(?! relations)|d[ée]veloppeur|data scientist|machine learning|accountant|comptable|legal|counsel|attorney|lawyer|juriste|nurse|driver|warehouse|technician|mechanic|payroll|tax)\b/i;
+const RE_GARDE_MALGRE_TOUT = /\b(marketing|sales|business development|partner|account (executive|manager)|evangelist|developer relations|presales|pre-sales|solutions? consultant|go-to-market|gtm)\b/i;
+
+/** Famille du poste : « m » marketing et communication, « v » ventes et partenariats, « p » proche (stratégie, GTM), sinon null. */
+export function familleDuPoste(titre, { motsPlus = [], motsExclus = [] } = {}) {
+  const t = String(titre ?? "");
+  if (!t) return null;
+  const bas = t.toLowerCase();
+  if (motsExclus.some((m) => m && bas.includes(m))) return null;
+  const plus = motsPlus.some((m) => m && bas.includes(m));
+  const m = RE_MARKETING.test(t);
+  const v = RE_VENTES.test(t);
+  const p = RE_PROCHE.test(t);
+  if (!m && !v && !p && !plus) return null;
+  if (RE_HORS_SUJET.test(t) && !RE_GARDE_MALGRE_TOUT.test(t) && !plus) return null;
+  if (m) return "m";
+  if (v) return "v";
+  return "p";
+}
+
+/** Niveau : « stage » (stage, alternance), « debut » (jeune diplômé, junior), « » (intermédiaire), « senior », « direction ». */
+export function niveauDuPoste(titre) {
+  const t = String(titre ?? "");
+  if (/\b(intern|internship|stage|stagiaire|apprenti|apprentice|alternan\w*|working student|werkstudent|co-?op|placement year|summer analyst)\b/i.test(t)) return "stage";
+  if (/\b(director|head of|vp|vice[- ]president|chief|cmo|cro|directeur|directrice|general manager|associate director|managing director)\b/i.test(t)) return "direction";
+  if (/\b(senior|sr\.?|lead|principal|staff|expert|confirm[ée]e?|iii|iv)\b/i.test(t) && !/\b(business expert|retail expert)\b/i.test(t)) return "senior";
+  if (/\b(graduate|new grad|entry[- ]level|junior|jr\.?|early career|early in career|university|campus|rotational|trainee|d[ée]butant|jeune dipl[ôo]m[ée]|associate|coordinator|assistant|i)\b/i.test(t)) return "debut";
+  return "";
+}
+
+/** Type de contrat lisible dans le titre : « cdd » (temporaire, freelance), « stage », sinon « » (poste permanent supposé). */
+export function contratDuPoste(titre, indice = "") {
+  const t = `${titre ?? ""} ${indice ?? ""}`;
+  if (/\b(intern|internship|stage|apprenti|alternan\w*|working student)\b/i.test(t)) return "stage";
+  if (/\b(contract|contractor|temporary|temp|fixed[- ]term|cdd|freelance|interim|int[ée]rim|maternity cover|parental leave cover|seasonal)\b/i.test(t)) return "cdd";
+  return "";
+}
+
+// ---------------------------------------------------------------------------
+// Lieux → pays (ISO à deux lettres)
+// ---------------------------------------------------------------------------
+
+const PAYS_NOMS = {
+  FR: ["france", "paris", "lyon", "marseille", "toulouse", "bordeaux", "lille", "nantes", "nice", "sophia antipolis", "montpellier", "rennes", "strasbourg", "grenoble", "issy-les-moulineaux", "issy les moulineaux", "neuilly", "boulogne-billancourt", "la défense", "la defense", "levallois", "ile-de-france", "île-de-france"],
+  GB: ["united kingdom", "uk", "u.k.", "england", "scotland", "wales", "great britain", "royaume-uni", "london", "londres", "manchester", "edinburgh", "glasgow", "cambridge, uk", "oxford", "bristol", "birmingham", "leeds", "belfast", "reading, uk", "slough"],
+  IE: ["ireland", "irlande", "dublin", "cork", "galway"],
+  US: ["united states", "usa", "u.s.", "us", "états-unis", "etats-unis", "new york", "nyc", "san francisco", "seattle", "cupertino", "sunnyvale", "mountain view", "palo alto", "menlo park", "san jose", "los angeles", "culver city", "santa monica", "austin", "boston", "chicago", "denver", "atlanta", "miami", "dallas", "houston", "washington, dc", "washington dc", "redmond", "bellevue", "portland", "san diego", "nashville", "raleigh", "salt lake city", "pittsburgh", "philadelphia", "phoenix", "minneapolis", "detroit", "irvine", "oakland", "brooklyn", "remote - us", "remote, us", "us remote", "remote us"],
+  CA: ["canada", "toronto", "vancouver", "montreal", "montréal", "ottawa", "calgary", "waterloo"],
+  CH: ["switzerland", "suisse", "zurich", "zürich", "geneva", "genève", "geneve", "lausanne", "basel", "bern"],
+  NL: ["netherlands", "pays-bas", "amsterdam", "rotterdam", "utrecht", "the hague", "eindhoven"],
+  BE: ["belgium", "belgique", "brussels", "bruxelles", "antwerp", "anvers"],
+  LU: ["luxembourg"],
+  DE: ["germany", "allemagne", "deutschland", "berlin", "munich", "münchen", "hamburg", "frankfurt", "cologne", "köln", "düsseldorf", "dusseldorf", "stuttgart"],
+  ES: ["spain", "espagne", "españa", "madrid", "barcelona", "barcelone", "valencia", "malaga", "málaga"],
+  IT: ["italy", "italie", "italia", "milan", "milano", "rome", "roma", "turin", "torino"],
+  PT: ["portugal", "lisbon", "lisbonne", "lisboa", "porto"],
+  SE: ["sweden", "suède", "suede", "stockholm", "gothenburg", "malmö", "malmo"],
+  DK: ["denmark", "danemark", "copenhagen", "copenhague"],
+  NO: ["norway", "norvège", "norvege", "oslo"],
+  FI: ["finland", "finlande", "helsinki", "espoo"],
+  AT: ["austria", "autriche", "vienna", "vienne", "wien"],
+  PL: ["poland", "pologne", "warsaw", "varsovie", "krakow", "kraków"],
+  CZ: ["czech", "czechia", "tchéquie", "prague", "praha"],
+  SG: ["singapore", "singapour"],
+  HK: ["hong kong"],
+  JP: ["japan", "japon", "tokyo", "osaka"],
+  CN: ["china", "chine", "shanghai", "beijing", "pékin", "shenzhen", "guangzhou"],
+  TW: ["taiwan", "taïwan", "taipei"],
+  KR: ["korea", "corée", "seoul", "séoul"],
+  AU: ["australia", "australie", "sydney", "melbourne", "brisbane", "perth"],
+  NZ: ["new zealand", "nouvelle-zélande", "auckland"],
+  AE: ["united arab emirates", "uae", "émirats", "emirats", "dubai", "dubaï", "abu dhabi"],
+  SA: ["saudi arabia", "arabie saoudite", "riyadh"],
+  IL: ["israel", "israël", "tel aviv", "tel-aviv"],
+  IN: ["india", "inde", "bangalore", "bengaluru", "hyderabad", "mumbai", "pune", "new delhi", "delhi", "gurgaon", "gurugram", "chennai", "noida"],
+  BR: ["brazil", "brésil", "bresil", "brasil", "são paulo", "sao paulo", "rio de janeiro"],
+  MX: ["mexico", "mexique", "méxico", "mexico city", "ciudad de méxico"],
+  AR: ["argentina", "argentine", "buenos aires"],
+  CO: ["colombia", "colombie", "bogota", "bogotá"],
+  CL: ["chile", "chili", "santiago"],
+  ZA: ["south africa", "afrique du sud", "johannesburg", "cape town"],
+  MA: ["morocco", "maroc", "casablanca"],
+  TR: ["turkey", "turquie", "türkiye", "istanbul"],
+  GR: ["greece", "grèce", "athens", "athènes"],
+  RO: ["romania", "roumanie", "bucharest", "bucarest"],
+  HU: ["hungary", "hongrie", "budapest"],
+  EE: ["estonia", "estonie", "tallinn"],
+  MY: ["malaysia", "malaisie", "kuala lumpur"],
+  TH: ["thailand", "thaïlande", "bangkok"],
+  ID: ["indonesia", "indonésie", "jakarta"],
+  PH: ["philippines", "manila"],
+  VN: ["vietnam", "viêt nam", "ho chi minh", "hanoi"],
+  EG: ["egypt", "égypte", "cairo"],
+  NG: ["nigeria", "lagos"],
+  KE: ["kenya", "nairobi"],
+};
+const ETATS_US = new Set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split(" "));
+const ETATS_US_NOMS = ["california", "texas", "washington state", "new jersey", "massachusetts", "illinois", "colorado", "georgia", "florida", "north carolina", "virginia", "oregon", "utah", "arizona", "minnesota", "michigan", "pennsylvania", "ohio", "tennessee"];
+const ISO3 = { FRA: "FR", GBR: "GB", IRL: "IE", USA: "US", CAN: "CA", CHE: "CH", NLD: "NL", BEL: "BE", LUX: "LU", DEU: "DE", ESP: "ES", ITA: "IT", PRT: "PT", SWE: "SE", DNK: "DK", NOR: "NO", FIN: "FI", AUT: "AT", POL: "PL", CZE: "CZ", SGP: "SG", HKG: "HK", JPN: "JP", CHN: "CN", TWN: "TW", KOR: "KR", AUS: "AU", NZL: "NZ", ARE: "AE", SAU: "SA", ISR: "IL", IND: "IN", BRA: "BR", MEX: "MX", ARG: "AR", COL: "CO", CHL: "CL", ZAF: "ZA", MAR: "MA", TUR: "TR", GRC: "GR", ROU: "RO", HUN: "HU", EST: "EE", MYS: "MY", THA: "TH", IDN: "ID", PHL: "PH", VNM: "VN", EGY: "EG", NGA: "NG", KEN: "KE" };
+const ISO2 = new Set(Object.keys(PAYS_NOMS));
+const ENTREES_PAYS = Object.entries(PAYS_NOMS)
+  .flatMap(([code, noms]) => noms.map((nom) => [nom, code]))
+  .sort((a, b) => b[0].length - a[0].length);
+const echapper = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const RE_PAYS = ENTREES_PAYS.map(([nom, code]) => [new RegExp(`(^|[^a-zà-ÿ])${echapper(nom)}($|[^a-zà-ÿ])`, "i"), code]);
+
+/** Pays d'un lieu écrit librement (« London, England, United Kingdom », « Austin, TX », « Remote - US »…) ; « » si inconnu. */
+export function paysDuLieu(lieu, indice = "") {
+  const brut = String(indice ?? "").trim().toUpperCase();
+  if (ISO2.has(brut)) return brut;
+  if (brut === "UK") return "GB";
+  if (ISO3[brut]) return ISO3[brut];
+  const texte = String(lieu ?? "").trim();
+  if (!texte) return "";
+  for (const [re, code] of RE_PAYS) if (re.test(texte)) return code;
+  // « Austin, TX » / « Remote, CA » : un État américain en fin de lieu.
+  const fin = texte.match(/,\s*([A-Z]{2})\b(?!.*,)/);
+  if (fin && ETATS_US.has(fin[1])) return "US";
+  if (ETATS_US_NOMS.some((nom) => texte.toLowerCase().includes(nom))) return "US";
+  return "";
+}
+
+export function estTeletravail(...textes) {
+  return textes.some((t) => /\b(remote|télétravail|teletravail|anywhere|home[- ]based|work from home|distributed)\b/i.test(String(t ?? "")));
+}
+
+// ---------------------------------------------------------------------------
+// Textes
+// ---------------------------------------------------------------------------
+
+const ENTITES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", eacute: "é", egrave: "è", agrave: "à", ccedil: "ç", ecirc: "ê", ocirc: "ô", hellip: "…", mdash: "—", ndash: "–", bull: "•" };
+export function decoderEntites(texte) {
+  return String(texte ?? "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (tout, code) => {
+    if (code[0] === "#") {
+      const n = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(n) ? String.fromCodePoint(n) : tout;
+    }
+    return ENTITES[code.toLowerCase()] ?? tout;
+  });
+}
+
+/** Texte brut d'un extrait HTML (entités décodées deux fois : Greenhouse les double), coupé à `max`. */
+export function texteBrut(html, max = 700) {
+  let t = decoderEntites(decoderEntites(String(html ?? "")));
+  t = t
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<\/(p|li|h\d|div|br)>|<br\s*\/?>/gi, " · ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s*·\s*(·\s*)+/g, " · ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s·]+/, "")
+    .trim();
+  if (t.length <= max) return t;
+  const coupe = t.slice(0, max - 1);
+  const espace = coupe.lastIndexOf(" ");
+  return `${espace > max * 0.7 ? coupe.slice(0, espace) : coupe}…`;
+}
+
+const couper = (t, max) => {
+  const s = String(t ?? "").replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+};
+
+/** Date « AAAA-MM-JJ » depuis un instant, un nombre (ms ou s), un texte (« Dec 22, 2025 », « Posted 3 Days Ago »). */
+export function dateDe(valeur, maintenant = Date.now()) {
+  if (valeur === null || valeur === undefined || valeur === "") return "";
+  if (typeof valeur === "number" && Number.isFinite(valeur)) {
+    const ms = valeur < 1e12 ? valeur * 1000 : valeur;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  const t = String(valeur).trim();
+  const ilYa = t.match(/(\d+)\+?\s*(day|jour)s?/i);
+  if (/today|aujourd/i.test(t)) return new Date(maintenant).toISOString().slice(0, 10);
+  if (/yesterday|hier/i.test(t)) return new Date(maintenant - 86_400_000).toISOString().slice(0, 10);
+  if (ilYa && /ago|il y a|posted|publi/i.test(t)) return new Date(maintenant - Number(ilYa[1]) * 86_400_000).toISOString().slice(0, 10);
+  const ms = Date.parse(t);
+  return Number.isNaN(ms) ? "" : new Date(ms).toISOString().slice(0, 10);
+}
+
+export function idOffre(source, natif) {
+  return crypto.createHash("sha1").update(`${source}|${natif}`).digest("hex").slice(0, 12);
+}
+
+// ---------------------------------------------------------------------------
+// Accès réseau
+// ---------------------------------------------------------------------------
+
+class ErreurSource extends Error {
+  constructor(message, statut = 0) {
+    super(message);
+    this.statut = statut;
+  }
+}
+
+async function demander(url, { methode = "GET", corps, entetes = {}, brut = false, navigateur = false } = {}) {
+  let reponse;
+  try {
+    reponse = await fetch(url, {
+      method: methode,
+      headers: {
+        "User-Agent": navigateur ? NAVIGATEUR : "cockpit-relais/1.0 (lecture des offres publiques)",
+        Accept: brut ? "text/html,application/json;q=0.9,*/*;q=0.8" : "application/json",
+        ...(corps ? { "Content-Type": "application/json" } : {}),
+        ...entetes,
+      },
+      body: corps ? JSON.stringify(corps) : undefined,
+      redirect: "follow",
+      signal: AbortSignal.timeout(DELAI_REQUETE_MS),
+    });
+  } catch (e) {
+    throw new ErreurSource(e?.name === "TimeoutError" ? "délai dépassé" : "réseau injoignable");
+  }
+  if (!reponse.ok) throw new ErreurSource(`HTTP ${reponse.status}`, reponse.status);
+  if (brut) return { texte: await reponse.text(), reponse };
+  try {
+    return await reponse.json();
+  } catch {
+    throw new ErreurSource("réponse illisible");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Plateformes : chacune rend [{ natif, titre, lieu, url, date, extrait, pays?, teletravail?, contrat? }]
+// ---------------------------------------------------------------------------
+
+const PLATEFORMES_AUTO = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "recruitee"];
+
+export const LECTEURS = {
+  async greenhouse({ slug }) {
+    const json = await demander(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs?content=true`);
+    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue");
+    return json.jobs.map((j) => ({
+      natif: j.id,
+      titre: j.title,
+      lieu: j.location?.name ?? "",
+      url: j.absolute_url,
+      date: dateDe(j.first_published ?? j.updated_at),
+      extrait: texteBrut(j.content),
+    }));
+  },
+  async lever({ slug }) {
+    let json;
+    try {
+      json = await demander(`https://api.lever.co/v0/postings/${encodeURIComponent(slug)}?mode=json`);
+    } catch (e) {
+      if (e.statut !== 404) throw e;
+      json = await demander(`https://api.eu.lever.co/v0/postings/${encodeURIComponent(slug)}?mode=json`);
+    }
+    if (!Array.isArray(json)) throw new ErreurSource("réponse inattendue");
+    return json.map((j) => ({
+      natif: j.id,
+      titre: j.text,
+      lieu: [j.categories?.location, ...(j.categories?.allLocations ?? [])].filter(Boolean).filter((v, i, t) => t.indexOf(v) === i).join(" · "),
+      url: j.hostedUrl,
+      date: dateDe(j.createdAt),
+      extrait: texteBrut(j.descriptionPlain || j.description),
+      teletravail: j.workplaceType === "remote",
+      contrat: contratDuPoste("", j.categories?.commitment),
+    }));
+  },
+  async ashby({ slug }) {
+    const json = await demander(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}?includeCompensation=false`);
+    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue");
+    return json.jobs
+      .filter((j) => j.isListed !== false)
+      .map((j) => ({
+        natif: j.id,
+        titre: j.title,
+        lieu: [j.location, ...(j.secondaryLocations ?? []).map((l) => l?.location)].filter(Boolean).join(" · "),
+        url: j.jobUrl,
+        date: dateDe(j.publishedAt),
+        extrait: texteBrut(j.descriptionPlain || j.descriptionHtml),
+        teletravail: j.isRemote === true,
+        contrat: contratDuPoste("", j.employmentType),
+      }));
+  },
+  async smartrecruiters({ slug }) {
+    const offres = [];
+    for (let offset = 0; offset < 1000; offset += 100) {
+      const json = await demander(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(slug)}/postings?limit=100&offset=${offset}`);
+      const contenu = Array.isArray(json?.content) ? json.content : null;
+      if (!contenu) throw new ErreurSource("réponse inattendue");
+      if (offset === 0 && !json.totalFound) throw new ErreurSource("aucune offre", 404);
+      for (const j of contenu) {
+        offres.push({
+          natif: j.id,
+          titre: j.name,
+          lieu: [j.location?.city, j.location?.region, j.location?.country?.toUpperCase?.()].filter(Boolean).join(", "),
+          pays: j.location?.country ?? "",
+          url: `https://jobs.smartrecruiters.com/${encodeURIComponent(slug)}/${encodeURIComponent(j.id)}`,
+          date: dateDe(j.releasedDate),
+          extrait: "",
+          teletravail: j.location?.remote === true,
+        });
+      }
+      if (offset + 100 >= (json.totalFound ?? 0)) break;
+    }
+    return offres;
+  },
+  async workable({ slug }) {
+    const json = await demander(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(slug)}?details=true`);
+    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue");
+    return json.jobs.map((j) => ({
+      natif: j.shortcode ?? j.id ?? j.url,
+      titre: j.title,
+      lieu: [j.city, j.state, j.country].filter(Boolean).join(", "),
+      pays: j.country_code ?? "",
+      url: j.url || j.application_url || `https://apply.workable.com/${slug}/j/${j.shortcode}/`,
+      date: dateDe(j.published_on ?? j.created_at),
+      extrait: texteBrut(j.description),
+      teletravail: j.telecommuting === true,
+      contrat: contratDuPoste("", j.employment_type),
+    }));
+  },
+  async recruitee({ slug }) {
+    const json = await demander(`https://${encodeURIComponent(slug)}.recruitee.com/api/offers/`);
+    if (!Array.isArray(json?.offers)) throw new ErreurSource("réponse inattendue");
+    return json.offers.map((j) => ({
+      natif: j.id,
+      titre: j.title,
+      lieu: j.location || [j.city, j.country].filter(Boolean).join(", "),
+      pays: j.country_code ?? "",
+      url: j.careers_url,
+      date: dateDe(j.published_at ?? j.created_at),
+      extrait: texteBrut(j.description),
+      teletravail: j.remote === true,
+      contrat: contratDuPoste("", j.employment_type_code),
+    }));
+  },
+  async workday({ hote, tenant, site }, { recherches }) {
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let offset = 0; offset < 400; offset += 20) {
+        const json = await demander(`https://${hote}/wday/cxs/${tenant}/${site}/jobs`, {
+          methode: "POST",
+          corps: { appliedFacets: {}, limit: 20, offset, searchText: texte },
+        });
+        const postes = Array.isArray(json?.jobPostings) ? json.jobPostings : null;
+        if (!postes) throw new ErreurSource("réponse inattendue");
+        for (const j of postes) {
+          if (!j.externalPath || vus.has(j.externalPath)) continue;
+          vus.set(j.externalPath, {
+            natif: j.externalPath,
+            titre: j.title,
+            lieu: j.locationsText ?? "",
+            url: `https://${hote}/${site}${j.externalPath}`,
+            date: dateDe(j.postedOn),
+            extrait: "",
+            teletravail: estTeletravail(j.remoteType, j.locationsText),
+          });
+        }
+        if (postes.length < 20 || offset + 20 >= (json.total ?? 0)) break;
+      }
+    }
+    return [...vus.values()];
+  },
+  async eightfold({ hote, domaine }, { recherches }) {
+    const vus = new Map();
+    for (const texte of recherches) {
+      let refus = 0;
+      for (let start = 0; start < 300; start += 10) {
+        let json;
+        try {
+          json = await demander(`https://${hote}/api/pcsx/search?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&location=&start=${start}&sort_by=timestamp`);
+        } catch (e) {
+          // Microsoft limite fort (HTTP 429) : une pause, puis on garde ce qui est lu.
+          if (e.statut === 429 && refus < 2) {
+            refus += 1;
+            await PAUSE(20_000);
+            start -= 10;
+            continue;
+          }
+          if (vus.size) break;
+          throw e;
+        }
+        const postes = Array.isArray(json?.data?.positions) ? json.data.positions : null;
+        if (!postes) throw new ErreurSource("réponse inattendue");
+        for (const j of postes) {
+          const id = String(j.id ?? j.positionUrl ?? "");
+          if (!id || vus.has(id)) continue;
+          const url = String(j.positionUrl ?? "");
+          vus.set(id, {
+            natif: id,
+            titre: j.name,
+            lieu: (j.locations ?? []).join(" · "),
+            url: url.startsWith("http") ? url : `https://${hote}${url.startsWith("/") ? "" : "/"}${url || `careers/job/${id}`}`,
+            date: dateDe(j.postedTs),
+            extrait: "",
+            teletravail: /remote/i.test(String(j.workLocationOption ?? "")),
+          });
+        }
+        if (postes.length < 10 || start + 10 >= (json.data.count ?? 0)) break;
+        await PAUSE(1200);
+      }
+    }
+    return [...vus.values()];
+  },
+  async amazon(_entree, { recherches }) {
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let offset = 0; offset < 600; offset += 100) {
+        const json = await demander(`https://www.amazon.jobs/en/search.json?base_query=${encodeURIComponent(texte)}&offset=${offset}&result_limit=100&sort=recent`);
+        const postes = Array.isArray(json?.jobs) ? json.jobs : null;
+        if (!postes) throw new ErreurSource("réponse inattendue");
+        for (const j of postes) {
+          const id = String(j.id_icims ?? j.id ?? j.job_path ?? "");
+          if (!id || vus.has(id)) continue;
+          vus.set(id, {
+            natif: id,
+            titre: j.title,
+            lieu: j.normalized_location || j.location || [j.city, j.country_code].filter(Boolean).join(", "),
+            pays: j.country_code ?? "",
+            url: `https://www.amazon.jobs${j.job_path ?? `/en/jobs/${id}`}`,
+            date: dateDe(j.posted_date),
+            extrait: texteBrut(`${j.description_short ?? ""} ${j.basic_qualifications ?? ""}`),
+            entreprise: j.company_name && !/^amazon/i.test(j.company_name) ? `Amazon · ${j.company_name}` : undefined,
+          });
+        }
+        if (postes.length < 100 || offset + 100 >= (json.hits ?? 0)) break;
+      }
+    }
+    return [...vus.values()];
+  },
+  async apple(_entree, { recherches }) {
+    // Poignée de main : jeton CSRF + cookies de session, puis recherche (20 offres par page).
+    const { reponse } = await demander("https://jobs.apple.com/api/v1/CSRFToken", { brut: true, navigateur: true });
+    const jeton = reponse.headers.get("x-apple-csrf-token");
+    const cookies = (reponse.headers.getSetCookie?.() ?? [])
+      .map((c) => c.split(";")[0])
+      .filter(Boolean)
+      .join("; ");
+    if (!jeton) throw new ErreurSource("jeton Apple absent");
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let page = 1; page <= 60; page += 1) {
+        const json = await demander("https://jobs.apple.com/api/v1/search", {
+          methode: "POST",
+          navigateur: true,
+          entetes: { "x-apple-csrf-token": jeton, Cookie: cookies, browserlocale: "en-us", locale: "EN_US", Origin: "https://jobs.apple.com", Referer: "https://jobs.apple.com/en-us/search" },
+          corps: { query: texte, filters: {}, page, locale: "en-us", sort: "newest", format: { longDate: "MMMM D, YYYY", mediumDate: "MMM D, YYYY" } },
+        });
+        const postes = Array.isArray(json?.res?.searchResults) ? json.res.searchResults : null;
+        if (!postes) throw new ErreurSource("réponse inattendue");
+        for (const j of postes) {
+          const id = String(j.positionId ?? j.id ?? "");
+          if (!id || vus.has(id)) continue;
+          const lieux = (j.locations ?? []).map((l) => (l?.name && l?.countryName && l.name !== l.countryName ? `${l.name}, ${l.countryName}` : (l?.name || l?.countryName || ""))).filter(Boolean);
+          const premier = (j.locations ?? [])[0] ?? {};
+          const iso3 = String(premier.countryID ?? "").split("-").pop();
+          const pays = ISO3[iso3] ?? "";
+          const locale = pays === "FR" ? "fr-fr" : pays === "GB" ? "en-gb" : "en-us";
+          vus.set(id, {
+            natif: id,
+            titre: j.postingTitle,
+            lieu: lieux.join(" · "),
+            pays,
+            url: `https://jobs.apple.com/${locale}/details/${encodeURIComponent(id)}/${encodeURIComponent(j.transformedPostingTitle ?? "")}${j.team?.teamCode ? `?team=${encodeURIComponent(j.team.teamCode)}` : ""}`,
+            date: dateDe(j.postDateInGMT ?? j.postingDate),
+            extrait: texteBrut(j.jobSummary),
+            teletravail: j.homeOffice === true,
+            equipe: j.team?.teamName ?? "",
+          });
+        }
+        if (postes.length < 20 || page * 20 >= (json.res.totalRecords ?? 0)) break;
+        await PAUSE(400);
+      }
+    }
+    return [...vus.values()];
+  },
+  async google(_entree, { recherches }) {
+    // Page de résultats publique, sans API : liens d'offres seulement (titre tiré de l'adresse).
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let page = 1; page <= 10; page += 1) {
+        const { texte: html } = await demander(`https://www.google.com/about/careers/applications/jobs/results?q=${encodeURIComponent(`"${texte}"`)}&page=${page}`, { brut: true, navigateur: true });
+        let nouveaux = 0;
+        for (const m of html.matchAll(/jobs\/results\/(\d{6,})-([a-z0-9-]+)/g)) {
+          if (vus.has(m[1])) continue;
+          nouveaux += 1;
+          const titre = m[2].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+          vus.set(m[1], { natif: m[1], titre, lieu: "", url: `https://www.google.com/about/careers/applications/jobs/results/${m[1]}-${m[2]}`, date: "", extrait: "" });
+        }
+        if (!nouveaux) break;
+      }
+    }
+    if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)");
+    return [...vus.values()];
+  },
+  async muse() {
+    const vus = new Map();
+    for (const categorie of ["Marketing", "Sales", "Advertising and Marketing", "Account Management", "Business Operations", "Public Relations and Communications"]) {
+      for (let page = 0; page < 20; page += 1) {
+        let json;
+        try {
+          json = await demander(`https://www.themuse.com/api/public/jobs?category=${encodeURIComponent(categorie)}&page=${page}`);
+        } catch (e) {
+          if (page === 0 && (e.statut === 400 || e.statut === 404)) break;
+          throw e;
+        }
+        const postes = Array.isArray(json?.results) ? json.results : [];
+        for (const j of postes) {
+          const id = String(j.id ?? "");
+          if (!id || vus.has(id)) continue;
+          vus.set(id, {
+            natif: id,
+            titre: j.name,
+            lieu: (j.locations ?? []).map((l) => l?.name).filter(Boolean).join(" · "),
+            url: j.refs?.landing_page ?? "",
+            date: dateDe(j.publication_date),
+            extrait: texteBrut(j.contents),
+            entreprise: j.company?.name ?? "",
+            niveauIndice: (j.levels ?? []).map((l) => l?.short_name ?? l?.name).join(" "),
+          });
+        }
+        if (!postes.length || page + 1 >= (json.page_count ?? 0)) break;
+      }
+    }
+    return [...vus.values()];
+  },
+};
+
+const RECHERCHES = ["marketing", "sales", "business development", "partner", "communications", "brand", "account manager"];
+const RECHERCHES_APPLE = ["marketing", "sales", "business development", "communications", "partner", "brand", "business pro", "business expert"];
+const RECHERCHES_LIMITEES = ["marketing", "sales", "business development", "partner"];
+
+/** Mots de recherche d'une entreprise lue par mots-clés (les autres plateformes rendent toutes leurs offres). */
+function recherchesPour(entree, motsPlus) {
+  const base = entree.ats === "apple" ? RECHERCHES_APPLE : entree.ats === "eightfold" ? RECHERCHES_LIMITEES : RECHERCHES;
+  return [...new Set([...base, ...motsPlus.slice(0, 5)])];
+}
+
+// ---------------------------------------------------------------------------
+// Critères (déposés par l'appli)
+// ---------------------------------------------------------------------------
+
+export const PAYS_DEFAUT = ["FR", "GB", "IE", "US", "CA", "CH", "NL", "BE", "LU", "DE", "ES", "IT", "PT", "SE", "DK", "NO", "FI", "AT", "SG", "HK", "JP", "AU", "AE"];
+
+function liste(valeur, max = 50, longueur = 60) {
+  const brute = typeof valeur === "string" ? lireJson(valeur, []) : valeur;
+  return Array.isArray(brute) ? brute.filter((v) => typeof v === "string").map((v) => v.trim()).filter(Boolean).slice(0, max).map((v) => v.slice(0, longueur)) : [];
+}
+
+export function lireCriteres(brut) {
+  const c = brut && typeof brut === "object" ? brut : {};
+  const pays = liste(c.pays, 80, 2).map((p) => p.toUpperCase()).filter((p) => /^[A-Z]{2}$/.test(p));
+  return {
+    actif: c.actif !== false,
+    pays: pays.length ? pays : PAYS_DEFAUT,
+    tousPays: c.tousPays === true,
+    paysInconnus: c.paysInconnus !== false,
+    familles: { m: c.marketing !== false, v: c.ventes !== false, p: c.proches !== false },
+    motsPlus: liste(c.motsPlus, 20, 40).map((m) => m.toLowerCase()),
+    motsExclus: liste(c.motsExclus, 20, 40).map((m) => m.toLowerCase()),
+    entreprisesPlus: liste(c.entreprisesPlus, 40, 60),
+    demandeLe: typeof c.demandeLe === "string" ? c.demandeLe : null,
+    majLe: typeof c.majLe === "string" ? c.majLe : null,
+  };
+}
+
+/** Identifiants plausibles d'une entreprise ajoutée à la main (« Back Market » → backmarket, back-market). */
+export function slugsDe(nom) {
+  const base = String(nom ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9 .-]/g, "")
+    .trim();
+  if (!base) return [];
+  return [...new Set([base.replace(/[\s.-]+/g, ""), base.replace(/[\s.]+/g, "-"), base.split(/\s+/)[0]])].filter((s) => s.length >= 2);
+}
+
+export function chercherMaintenant(criteres, etat, maintenant) {
+  if (!criteres.actif) return false;
+  const derniere = Date.parse(etat?.derniereRecherche ?? "");
+  if (!Number.isFinite(derniere)) return true;
+  if (maintenant - derniere >= INTERVALLE_MS) return true;
+  const demande = Date.parse(criteres.demandeLe ?? "");
+  const modifie = Date.parse(criteres.majLe ?? "");
+  return (Number.isFinite(demande) && demande > derniere) || (Number.isFinite(modifie) && modifie > derniere);
+}
+
+// ---------------------------------------------------------------------------
+// Rangement
+// ---------------------------------------------------------------------------
+
+const DUREE_VIE_EXTRAIT = 700;
+
+/** Offre rangée (clés courtes : des milliers d'offres tiennent en quelques documents). */
+export function normaliserOffre(brute, entree, source, criteres, maintenant = Date.now()) {
+  const titre = couper(brute.titre, 160);
+  const f = familleDuPoste(titre, criteres);
+  if (!f || !criteres.familles[f]) return null;
+  if (!/^https:\/\//.test(String(brute.url ?? ""))) return null;
+  const lieu = couper(brute.lieu, 140);
+  const pays = paysDuLieu(lieu, brute.pays);
+  const teletravail = brute.teletravail === true || estTeletravail(lieu);
+  const entreprise = couper(brute.entreprise || entree.entreprise || entree.nom, 80);
+  const niveau = niveauDuPoste(`${titre} ${brute.niveauIndice ?? ""}`);
+  const offre = {
+    i: idOffre(source, brute.natif ?? brute.url),
+    e: entreprise,
+    t: titre,
+    l: lieu,
+    p: pays,
+    u: String(brute.url).slice(0, 400),
+    d: brute.date || "",
+    v: new Date(maintenant).toISOString().slice(0, 10),
+    f,
+    n: niveau,
+    c: brute.contrat || contratDuPoste(titre),
+    r: teletravail ? 1 : 0,
+    x: couper(brute.extrait, DUREE_VIE_EXTRAIT),
+    s: source,
+    g: entree.grande ? 1 : 0,
+  };
+  if (brute.equipe) offre.q = couper(brute.equipe, 60);
+  return offre;
+}
+
+export function dansLesPays(offre, criteres) {
+  if (criteres.tousPays) return true;
+  if (!offre.p) return criteres.paysInconnus;
+  return criteres.pays.includes(offre.p);
+}
+
+/** Ordre de rangement quand il faut se limiter (jamais montré comme un tri : l'appli classe elle-même). */
+function priorite(o) {
+  let s = 0;
+  if (o.e === "Apple" || o.e.startsWith("Apple ")) s += 100;
+  if (o.g) s += 20;
+  if (o.f === "m") s += 15;
+  else if (o.f === "v") s += 8;
+  if (o.n === "debut") s += 10;
+  if (o.n === "direction") s -= 15;
+  if (o.p === "FR" || o.p === "GB" || o.p === "US") s += 10;
+  return s;
+}
+
+/** Même poste vu par deux sources (The Muse + page de l'entreprise) : on garde la page de l'entreprise. */
+function cleDoublon(o) {
+  return `${o.e.toLowerCase().replace(/[^a-z0-9]/g, "")}|${o.t.toLowerCase().replace(/[^a-z0-9]/g, "")}|${o.l.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 30)}`;
+}
+
+/**
+ * Fusion avec la lecture précédente : une offre déjà vue garde sa date de
+ * découverte ; une source en échec garde ses offres (21 jours au plus) ; une
+ * source lue sans l'offre = offre fermée, retirée.
+ */
+export function fusionner(nouvelles, precedentes, sourcesEnEchec, maintenant = Date.now()) {
+  const avant = new Map(precedentes.map((o) => [o.i, o]));
+  const resultat = new Map();
+  for (const o of nouvelles) {
+    const ancienne = avant.get(o.i);
+    resultat.set(o.i, ancienne ? { ...o, v: typeof ancienne.v === "string" ? ancienne.v : o.v } : o);
+  }
+  for (const o of precedentes) {
+    if (resultat.has(o.i) || !sourcesEnEchec.has(o.s)) continue;
+    const vu = Date.parse(o.v ?? "");
+    if (Number.isFinite(vu) && maintenant - vu > GARDER_SI_ECHEC_MS) continue;
+    resultat.set(o.i, o);
+  }
+  // Doublons entre sources : la source propre à l'entreprise d'abord (The Muse en dernier).
+  const parCle = new Map();
+  for (const o of [...resultat.values()].sort((a, b) => (a.s.startsWith("muse") ? 1 : 0) - (b.s.startsWith("muse") ? 1 : 0))) {
+    const cle = cleDoublon(o);
+    if (!parCle.has(cle)) parCle.set(cle, o);
+  }
+  return [...parCle.values()];
+}
+
+export function limiter(offres, max = MAX_OFFRES) {
+  if (offres.length <= max) return { offres, retirees: 0 };
+  const triees = [...offres].sort((a, b) => priorite(b) - priorite(a) || (b.d || b.v).localeCompare(a.d || a.v));
+  return { offres: triees.slice(0, max), retirees: offres.length - max };
+}
+
+/** Lots de taille bornée (un document Firestore ne dépasse pas 1 Mo). */
+export function enLots(offres, taille = TAILLE_LOT) {
+  const lots = [];
+  let courant = [];
+  let octets = 2;
+  for (const o of offres) {
+    const n = Buffer.byteLength(JSON.stringify(o)) + 1;
+    if (courant.length && octets + n > taille) {
+      lots.push(courant);
+      courant = [];
+      octets = 2;
+    }
+    courant.push(o);
+    octets += n;
+  }
+  if (courant.length) lots.push(courant);
+  return lots.slice(0, MAX_LOTS);
+}
+
+// ---------------------------------------------------------------------------
+// Recherche complète
+// ---------------------------------------------------------------------------
+
+function lireJson(texte, defaut) {
+  if (typeof texte !== "string" || !texte) return defaut;
+  try {
+    return JSON.parse(texte);
+  } catch {
+    return defaut;
+  }
+}
+
+function lireSources(chemin = new URL("./emplois-sources.json", import.meta.url)) {
+  const json = JSON.parse(readFileSync(chemin, "utf8"));
+  return Array.isArray(json?.entreprises) ? json.entreprises.filter((e) => e && typeof e.nom === "string") : [];
+}
+
+async function parLots(taches, n, limite) {
+  const resultats = new Array(taches.length);
+  let suivant = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, taches.length) }, async () => {
+      while (suivant < taches.length) {
+        const i = suivant++;
+        if (Date.now() > limite) {
+          resultats[i] = { horsDelai: true };
+          continue;
+        }
+        resultats[i] = await taches[i]();
+      }
+    }),
+  );
+  return resultats;
+}
+
+/**
+ * Lit toutes les sources. `decouvertes` : { nom: { ats, slug, le } | { introuvable: le } }
+ * (plateforme trouvée pour une entreprise sans plateforme connue).
+ */
+export async function chercherOffres({ criteres, decouvertes = {}, maintenant = Date.now(), sources = lireSources(), lecteurs = LECTEURS }) {
+  const limite = Date.now() + BUDGET_MS;
+  const listees = new Set(sources.map((s) => s.nom.toLowerCase()));
+  const ajoutees = criteres.entreprisesPlus
+    .filter((nom) => !listees.has(nom.toLowerCase()))
+    .map((nom) => ({ nom, slugs: slugsDe(nom), ajoutee: true }));
+  const entrees = [...sources, ...ajoutees];
+  const nouvellesDecouvertes = { ...decouvertes };
+  const taches = entrees.map((entree) => async () => {
+    const options = { recherches: recherchesPour(entree, criteres.motsPlus) };
+    // Plateforme connue.
+    if (entree.ats) {
+      try {
+        const brutes = await lecteurs[entree.ats](entree, options);
+        return { entree, source: `${entree.ats}:${entree.nom}`, brutes };
+      } catch (e) {
+        return { entree, source: `${entree.ats}:${entree.nom}`, erreur: e?.message ?? "erreur" };
+      }
+    }
+    // Plateforme découverte lors d'une recherche précédente.
+    const connue = decouvertes[entree.nom];
+    if (connue?.ats && connue?.slug) {
+      try {
+        const brutes = await lecteurs[connue.ats]({ ...entree, slug: connue.slug }, options);
+        return { entree, source: `${connue.ats}:${connue.slug}`, brutes };
+      } catch (e) {
+        if (e?.statut !== 404) return { entree, source: `${connue.ats}:${connue.slug}`, erreur: e?.message ?? "erreur" };
+        delete nouvellesDecouvertes[entree.nom];
+      }
+    } else if (connue?.introuvable && maintenant - Date.parse(connue.introuvable) < REDECOUVRIR_MS) {
+      return { entree, introuvable: true };
+    }
+    // Découverte : chaque plateforme, chaque identifiant plausible.
+    for (const slug of entree.slugs ?? []) {
+      for (const ats of PLATEFORMES_AUTO) {
+        if (Date.now() > limite) return { horsDelai: true, entree };
+        try {
+          const brutes = await lecteurs[ats]({ ...entree, slug }, options);
+          nouvellesDecouvertes[entree.nom] = { ats, slug, le: new Date(maintenant).toISOString() };
+          return { entree, source: `${ats}:${slug}`, brutes };
+        } catch {
+          // Pas sur cette plateforme : la suivante.
+        }
+      }
+    }
+    nouvellesDecouvertes[entree.nom] = { introuvable: new Date(maintenant).toISOString() };
+    return { entree, introuvable: true };
+  });
+  const resultats = await parLots(taches, CONCURRENCE, limite);
+  const offres = [];
+  const bilanSources = [];
+  const enEchec = new Set();
+  let horsPays = 0;
+  let horsDelai = 0;
+  for (let i = 0; i < resultats.length; i += 1) {
+    const r = resultats[i] ?? { horsDelai: true };
+    const entree = r.entree ?? entrees[i];
+    if (r.horsDelai) {
+      horsDelai += 1;
+      bilanSources.push({ nom: entree.nom, etat: "attente" });
+      const connue = decouvertes[entree.nom];
+      enEchec.add(entree.ats ? `${entree.ats}:${entree.nom}` : connue?.ats ? `${connue.ats}:${connue.slug}` : "");
+      continue;
+    }
+    if (r.introuvable) {
+      bilanSources.push({ nom: entree.nom, etat: "introuvable", ajoutee: entree.ajoutee === true });
+      continue;
+    }
+    if (r.erreur) {
+      enEchec.add(r.source);
+      bilanSources.push({ nom: entree.nom, etat: "echec", erreur: couper(r.erreur, 80), plateforme: r.source.split(":")[0] });
+      continue;
+    }
+    let gardees = 0;
+    for (const brute of r.brutes) {
+      const o = normaliserOffre(brute, entree, r.source, criteres, maintenant);
+      if (!o) continue;
+      if (!dansLesPays(o, criteres)) {
+        horsPays += 1;
+        continue;
+      }
+      offres.push(o);
+      gardees += 1;
+    }
+    bilanSources.push({ nom: entree.nom, etat: "ok", lues: r.brutes.length, gardees, plateforme: r.source.split(":")[0], ajoutee: entree.ajoutee === true });
+  }
+  return { offres, bilanSources, enEchec, horsPays, horsDelai, decouvertes: nouvellesDecouvertes };
+}
+
+// ---------------------------------------------------------------------------
+// Firestore
+// ---------------------------------------------------------------------------
+
+function base(projet) {
+  return `${URL_FIRESTORE}/projects/${projet}/databases/(default)/documents`;
+}
+
+async function appel(jeton, url, options = {}) {
+  const reponse = await fetch(url, {
+    ...options,
+    headers: { Authorization: `Bearer ${jeton}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (reponse.status === 404 && (options.method ?? "GET") === "GET") return null;
+  const json = await reponse.json().catch(() => ({}));
+  if (!reponse.ok) throw new Error(`base : HTTP ${reponse.status}`);
+  return json;
+}
+
+const champs = (document) => (document ? versJs({ mapValue: { fields: document.fields ?? {} } }) : null);
+
+async function ecrire(jeton, projet, chemin, donnees) {
+  await appel(jeton, `${base(projet)}/${chemin}`, { method: "PATCH", body: JSON.stringify({ fields: versFirestore(donnees).mapValue.fields }) });
+}
+
+async function supprimer(jeton, projet, chemin) {
+  await appel(jeton, `${base(projet)}/${chemin}`, { method: "DELETE" }).catch(() => undefined);
+}
+
+/** Espaces qui ont demandé la recherche d'offres : [{ uid, criteres, etat }]. */
+export async function lireEspacesEmploi(jeton, projet) {
+  const liste = await appel(jeton, `${base(projet)}/espaces?pageSize=50&mask.fieldPaths=revision`);
+  const espaces = [];
+  for (const entete of liste?.documents ?? []) {
+    const uid = String(entete.name ?? "").split("/").pop();
+    if (!uid || /_essai-/.test(uid)) continue;
+    const criteres = champs(await appel(jeton, `${base(projet)}/espaces/${encodeURIComponent(uid)}/emplois/criteres`));
+    if (!criteres) continue;
+    const etat = champs(await appel(jeton, `${base(projet)}/espaces/${encodeURIComponent(uid)}/emplois/etat`)) ?? {};
+    espaces.push({ uid, criteres: lireCriteres(criteres), etat });
+  }
+  return espaces;
+}
+
+async function lireOffresPrecedentes(jeton, projet, uid, lots) {
+  const offres = [];
+  for (let k = 0; k < Math.min(Number(lots) || 0, MAX_LOTS); k += 1) {
+    const doc = champs(await appel(jeton, `${base(projet)}/espaces/${encodeURIComponent(uid)}/emplois/offres-${k}`));
+    const liste = lireJson(doc?.offres, []);
+    if (Array.isArray(liste)) offres.push(...liste.filter((o) => o && typeof o.i === "string"));
+  }
+  return offres;
+}
+
+/** Nouvelles offres récentes (pour la notification du matin) : les mieux placées d'abord. */
+export function recents(offres, precedentsRecents, maintenant) {
+  const semaine = new Date(maintenant - 7 * 86_400_000).toISOString().slice(0, 10);
+  const parId = new Map((Array.isArray(precedentsRecents) ? precedentsRecents : []).filter((r) => r?.i && r.v >= semaine).map((r) => [r.i, r]));
+  for (const o of offres) {
+    if (o.v >= semaine && !parId.has(o.i)) parId.set(o.i, { i: o.i, v: o.v, t: couper(o.t, 70), e: o.e, p: o.p, f: o.f, n: o.n, a: o.e === "Apple" ? 1 : 0, le: new Date(maintenant).toISOString() });
+  }
+  const valides = new Set(offres.map((o) => o.i));
+  return [...parId.values()]
+    .filter((r) => valides.has(r.i))
+    .sort((a, b) => b.a - a.a || b.le.localeCompare(a.le))
+    .slice(0, RECENTS_MAX);
+}
+
+export async function passage({ compte, maintenant = Date.now(), journal = console.log, lecteurs = LECTEURS, sources } = {}) {
+  const jeton = await jetonAcces(compte, maintenant);
+  const projet = compte.project_id;
+  const espaces = await lireEspacesEmploi(jeton, projet);
+  const aFaire = espaces.filter((e) => chercherMaintenant(e.criteres, e.etat, maintenant));
+  if (!aFaire.length) {
+    journal(`Offres d'emploi : ${espaces.length ? "prochaine recherche plus tard" : "pas encore demandées dans l'appli"}.`);
+    return { cherche: 0 };
+  }
+  for (const espace of aFaire) {
+    const debut = Date.now();
+    const decouvertes = lireJson(espace.etat.decouvertes, {});
+    const lu = await chercherOffres({ criteres: espace.criteres, decouvertes, maintenant, lecteurs, ...(sources ? { sources } : {}) });
+    const precedentes = await lireOffresPrecedentes(jeton, projet, espace.uid, espace.etat.lots);
+    const fusion = fusionner(lu.offres, precedentes, lu.enEchec, maintenant);
+    const { offres, retirees } = limiter(fusion);
+    const aujourdhui = new Date(maintenant).toISOString().slice(0, 10);
+    const idsAvant = new Set(precedentes.map((o) => o.i));
+    const nouvelles = premiereRecherche(espace.etat) ? 0 : offres.filter((o) => !idsAvant.has(o.i)).length;
+    // Première recherche : rien n'est « nouveau » (pas de notification de 2 000 offres).
+    const offresEcrites = premiereRecherche(espace.etat) ? offres.map((o) => ({ ...o, v: o.v === aujourdhui ? "" : o.v })) : offres;
+    const lots = enLots(offresEcrites);
+    for (let k = 0; k < lots.length; k += 1) {
+      await ecrire(jeton, projet, `espaces/${espace.uid}/emplois/offres-${k}`, { lot: k, majLe: new Date(maintenant).toISOString(), offres: JSON.stringify(lots[k]) });
+    }
+    for (let k = lots.length; k < Math.min(Number(espace.etat.lots) || 0, MAX_LOTS); k += 1) {
+      await supprimer(jeton, projet, `espaces/${espace.uid}/emplois/offres-${k}`);
+    }
+    const ok = lu.bilanSources.filter((s) => s.etat === "ok").length;
+    await ecrire(jeton, projet, `espaces/${espace.uid}/emplois/etat`, {
+      derniereRecherche: new Date(maintenant).toISOString(),
+      dureeSecondes: Math.round((Date.now() - debut) / 1000),
+      total: offres.length,
+      nouvelles,
+      horsPays: lu.horsPays,
+      retirees,
+      lots: lots.length,
+      sources: JSON.stringify(lu.bilanSources),
+      decouvertes: JSON.stringify(lu.decouvertes),
+      recents: JSON.stringify(recents(offresEcrites.filter((o) => o.v), lireJson(espace.etat.recents, []), maintenant)),
+    });
+    journal(
+      `Offres d'emploi : ${offres.length} gardées (${nouvelles} nouvelles, ${lu.horsPays} hors des pays choisis), ${ok}/${lu.bilanSources.length} sources lues` +
+        `${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}, en ${Math.round((Date.now() - debut) / 1000)} s.`,
+    );
+  }
+  return { cherche: aFaire.length };
+}
+
+function premiereRecherche(etat) {
+  return !etat || !etat.derniereRecherche;
+}
+
+async function principal() {
+  const compteTexte = process.env.RAPPELS_COMPTE ?? "";
+  if (!compteTexte) {
+    console.log("Offres d'emploi : pas encore configurées (relance « bash actualites.sh » dans Cloud Shell).");
+    return;
+  }
+  let compte;
+  try {
+    compte = JSON.parse(compteTexte);
+  } catch {
+    console.log("Offres d'emploi : secret illisible (relance « bash actualites.sh »).");
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    await passage({ compte });
+  } catch (e) {
+    console.log(`Offres d'emploi : recherche interrompue (${String(e?.message ?? e).replace(/https?:\/\/\S+/g, "[adresse]").slice(0, 160)}).`);
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) await principal();
