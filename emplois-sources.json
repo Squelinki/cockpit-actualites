@@ -17,6 +17,34 @@
    "grande": true
   },
   {
+   "nom": "Meta",
+   "ats": "meta",
+   "grande": true
+  },
+  {
+   "nom": "TikTok",
+   "ats": "tiktok",
+   "grande": true
+  },
+  {
+   "nom": "IBM",
+   "ats": "ibm",
+   "grande": true
+  },
+  {
+   "nom": "SAP",
+   "ats": "smartrecruiters",
+   "slug": "SAPITBusinessSysteme",
+   "grande": true
+  },
+  {
+   "nom": "SAP (ancien site)",
+   "ats": "successfactors",
+   "hote": "careers.sap.com",
+   "entreprise": "SAP",
+   "grande": true
+  },
+  {
    "nom": "Microsoft",
    "ats": "eightfold",
    "hote": "apply.careers.microsoft.com",
@@ -383,10 +411,8 @@
   },
   {
    "nom": "Mistral AI",
-   "slugs": [
-    "mistral",
-    "mistralai"
-   ]
+   "ats": "ashby",
+   "slug": "mistral.ai"
   },
   {
    "nom": "Google DeepMind",
@@ -657,10 +683,8 @@
   },
   {
    "nom": "Checkout.com",
-   "slugs": [
-    "checkoutcom",
-    "checkout"
-   ]
+   "ats": "ashby",
+   "slug": "checkout.com"
   },
   {
    "nom": "Adyen",
@@ -920,12 +944,6 @@
    ]
   },
   {
-   "nom": "PayFit",
-   "slugs": [
-    "payfit"
-   ]
-  },
-  {
    "nom": "Spendesk",
    "slugs": [
     "spendesk"
@@ -1144,9 +1162,9 @@
   },
   {
    "nom": "Booking.com",
-   "slugs": [
-    "bookingcom"
-   ],
+   "ats": "jibe",
+   "hote": "jobs.booking.com",
+   "chemin": "booking",
    "grande": true
   },
   {
@@ -1158,9 +1176,7 @@
   },
   {
    "nom": "Uber",
-   "slugs": [
-    "uber"
-   ],
+   "ats": "uber",
    "grande": true
   },
   {
@@ -1170,12 +1186,6 @@
     "square"
    ],
    "grande": true
-  },
-  {
-   "nom": "Cash App",
-   "slugs": [
-    "cashapp"
-   ]
   },
   {
    "nom": "Twitch",
@@ -1275,12 +1285,6 @@
    "nom": "Webflow",
    "slugs": [
     "webflow"
-   ]
-  },
-  {
-   "nom": "Framer",
-   "slugs": [
-    "framer"
    ]
   },
   {
@@ -1386,12 +1390,6 @@
    ]
   },
   {
-   "nom": "Unity Ads",
-   "slugs": [
-    "unityads"
-   ]
-  },
-  {
    "nom": "Niantic",
    "slugs": [
     "niantic"
@@ -1413,12 +1411,6 @@
    "nom": "Rovio",
    "slugs": [
     "rovio"
-   ]
-  },
-  {
-   "nom": "Mojang",
-   "slugs": [
-    "mojang"
    ]
   }
  ]
