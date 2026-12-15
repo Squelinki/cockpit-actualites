@@ -10,9 +10,13 @@
 // ensuite les pages carrières publiques des entreprises de
 // emplois-sources.json (et de celles ajoutées dans l'appli) par les accès
 // publics prévus pour afficher leurs offres (Greenhouse, Lever, Ashby,
-// SmartRecruiters, Workable, Recruitee, Workday, Eightfold, Apple, Amazon,
-// Google, The Muse). Une entreprise sans plateforme connue est cherchée sur
-// chacune (découverte gardée dans l'état).
+// SmartRecruiters, Workable, Recruitee, Workday, Eightfold, Jibe,
+// SuccessFactors, Apple, Amazon, Google, Meta, TikTok, Uber, IBM, The Muse).
+// Une entreprise sans plateforme connue est cherchée sur chacune (découverte
+// gardée dans l'état).
+//
+// « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des sites à
+// lecteur propre, pour le seul mot « marketing », sans rien écrire.
 //
 // Garde toutes les offres marketing, ventes et proches (aucun tri caché :
 // seules les offres hors des pays choisis sont écartées, et comptées), puis
@@ -46,7 +50,7 @@ const PAUSE = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------------------
 
 const RE_MARKETING =
-  /\b(marketing|marketeur|marketer|brand|branding|growth|demand gen(eration)?|go[- ]to[- ]market|gtm|campaigns?|content (strategist|strategy|manager|marketing|lead|creator|producer)|social media|community (manager|lead|specialist)|communications?|comms|public relations|pr (manager|specialist|lead|director)|events? (manager|marketing|lead|specialist|producer)|[ée]v[ée]nementiel|influencer|influence|crm|lifecycle|user acquisition|seo|sem|paid (media|social|search)|performance marketing|media (planner|buyer|manager)|advertising|copywriter|creative strateg\w*|market research|consumer insights?|insights (manager|analyst|lead)|product marketing|pmm|field marketing|channel marketing|partner marketing|evangelist|developer relations|devrel|e-?commerce|merchandis\w*|chef de produit|chef de projet marketing|charg[ée]e? de (communication|marketing)|responsable (marketing|communication)|storytelling|launch)\b/i;
+  /\b(marketing|marketeur|marketer|brand|branding|growth|demand gen(eration)?|go[- ]to[- ]market|gtm|campaigns?|content (strategist|strategy|manager|marketing|lead|creator|producer)|social media|community (manager|lead|specialist)|communications?|comms|public relations|pr (manager|specialist|lead|director)|events? (manager|marketing|lead|specialist|producer)|[ée]?v[ée]nementiel|influencer|influence|crm|lifecycle|user acquisition|seo|sem|paid (media|social|search)|performance marketing|media (planner|buyer|manager)|advertising|copywriter|creative strateg\w*|market research|consumer insights?|insights (manager|analyst|lead)|product marketing|pmm|field marketing|channel marketing|partner marketing|evangelist|developer relations|devrel|e-?commerce|merchandis\w*|chef de produit|chef de projet marketing|charg[ée]e? de (communication|marketing)|responsable (marketing|communication)|storytelling|launch)\b/i;
 const RE_VENTES =
   /\b(sales|account executive|account manager|account director|key account|business development|business developer|bdr|sdr|partnerships?|partner (manager|development|success|lead)|alliances?|channel (manager|sales|partner|account)|customer success|client (partner|director|executive|manager)|commercial|commerciale|ing[ée]nieure? commerciale?|presales|pre-sales|solutions? (consultant|specialist|executive)|territory|inside sales|revenue|business (pro|expert)|retail (specialist|expert|business)|charg[ée]e? d'affaires|grands comptes|vente|ventes)\b/i;
 const RE_PROCHE =
@@ -241,31 +245,50 @@ export function idOffre(source, natif) {
 // ---------------------------------------------------------------------------
 
 class ErreurSource extends Error {
-  constructor(message, statut = 0) {
+  /** `extrait` : début de la réponse refusée (pour l'essai dans Cloud Shell, jamais dans le journal public). */
+  constructor(message, statut = 0, extrait = "") {
     super(message);
     this.statut = statut;
+    this.extrait = extrait;
   }
 }
 
-async function demander(url, { methode = "GET", corps, entetes = {}, brut = false, navigateur = false } = {}) {
+/**
+ * Requête d'un site carrières. `corps` : JSON ; `formulaire` : champs envoyés
+ * comme un formulaire ; `garderMethode` : suit les redirections en gardant la
+ * méthode (une redirection ordinaire change un POST en GET, et la page répond 404).
+ */
+async function demander(url, { methode = "GET", corps, formulaire, entetes = {}, brut = false, navigateur = false, garderMethode = false } = {}) {
   let reponse;
-  try {
-    reponse = await fetch(url, {
-      method: methode,
-      headers: {
-        "User-Agent": navigateur ? NAVIGATEUR : "cockpit-relais/1.0 (lecture des offres publiques)",
-        Accept: brut ? "text/html,application/json;q=0.9,*/*;q=0.8" : "application/json",
-        ...(corps ? { "Content-Type": "application/json" } : {}),
-        ...entetes,
-      },
-      body: corps ? JSON.stringify(corps) : undefined,
-      redirect: "follow",
-      signal: AbortSignal.timeout(DELAI_REQUETE_MS),
-    });
-  } catch (e) {
-    throw new ErreurSource(e?.name === "TimeoutError" ? "délai dépassé" : "réseau injoignable");
+  let adresse = url;
+  for (let saut = 0; ; saut += 1) {
+    try {
+      reponse = await fetch(adresse, {
+        method: methode,
+        headers: {
+          "User-Agent": navigateur ? NAVIGATEUR : "cockpit-relais/1.0 (lecture des offres publiques)",
+          Accept: brut ? "text/html,application/json;q=0.9,*/*;q=0.8" : "application/json",
+          ...(corps ? { "Content-Type": "application/json" } : {}),
+          ...(formulaire ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+          ...entetes,
+        },
+        body: corps ? JSON.stringify(corps) : formulaire ? new URLSearchParams(formulaire).toString() : undefined,
+        redirect: garderMethode ? "manual" : "follow",
+        signal: AbortSignal.timeout(DELAI_REQUETE_MS),
+      });
+    } catch (e) {
+      throw new ErreurSource(e?.name === "TimeoutError" ? "délai dépassé" : "réseau injoignable");
+    }
+    const suite = garderMethode && [301, 302, 303, 307, 308].includes(reponse.status) ? reponse.headers.get("location") : null;
+    if (!suite || saut >= 3) break;
+    adresse = new URL(suite, adresse).toString();
   }
-  if (!reponse.ok) throw new ErreurSource(`HTTP ${reponse.status}`, reponse.status);
+  if (!reponse.ok) {
+    const extrait = await Promise.resolve(reponse.text?.())
+      .then((t) => couper(t, 160))
+      .catch(() => "");
+    throw new ErreurSource(`HTTP ${reponse.status}`, reponse.status, extrait ?? "");
+  }
   if (brut) return { texte: await reponse.text(), reponse };
   try {
     return await reponse.json();
@@ -274,11 +297,116 @@ async function demander(url, { methode = "GET", corps, entetes = {}, brut = fals
   }
 }
 
+/** Plus grand tableau d'objets portant `cles` dans une réponse JSON (forme qui change d'une version à l'autre). */
+export function trouverListe(valeur, cles, profondeur = 0) {
+  if (!valeur || typeof valeur !== "object" || profondeur > 12) return null;
+  let meilleur = null;
+  if (Array.isArray(valeur)) {
+    if (valeur.length && valeur.every((v) => v && typeof v === "object" && cles.every((c) => c in v))) meilleur = valeur;
+    for (const v of valeur.slice(0, 50)) {
+      const t = trouverListe(v, cles, profondeur + 1);
+      if (t && (!meilleur || t.length > meilleur.length)) meilleur = t;
+    }
+    return meilleur;
+  }
+  for (const v of Object.values(valeur)) {
+    const t = trouverListe(v, cles, profondeur + 1);
+    if (t && (!meilleur || t.length > meilleur.length)) meilleur = t;
+  }
+  return meilleur;
+}
+
+/** Objet JSON qui commence à `debut` dans `texte` (accolades équilibrées, chaînes comprises). */
+export function objetJsonA(texte, debut) {
+  if (texte[debut] !== "{") return null;
+  let niveau = 0;
+  let chaine = false;
+  for (let i = debut; i < texte.length && i < debut + 200_000; i += 1) {
+    const c = texte[i];
+    if (chaine) {
+      if (c === "\\") i += 1;
+      else if (c === '"') chaine = false;
+    } else if (c === '"') chaine = true;
+    else if (c === "{") niveau += 1;
+    else if (c === "}" && --niveau === 0) {
+      try {
+        return JSON.parse(texte.slice(debut, i + 1));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Plateformes : chacune rend [{ natif, titre, lieu, url, date, extrait, pays?, teletravail?, contrat? }]
 // ---------------------------------------------------------------------------
 
 const PLATEFORMES_AUTO = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "recruitee"];
+
+// Workday (n°41) : ses serveurs refusent les rafales (HTTP 429), même entre
+// entreprises différentes. Une requête Workday à la fois, au moins 0,8 s
+// d'écart, et après un refus une pause (15 s, 30 s, 60 s) avant de réessayer.
+const nombreEnv = (nom, defaut) => (process.env[nom] !== undefined && Number.isFinite(Number(process.env[nom])) ? Number(process.env[nom]) : defaut);
+let fileWorkday = Promise.resolve();
+let dernierWorkday = 0;
+function tourWorkday(appel) {
+  const tour = fileWorkday.then(async () => {
+    const attente = dernierWorkday + nombreEnv("EMPLOIS_ECART_WORKDAY_MS", 800) - Date.now();
+    if (attente > 0) await PAUSE(attente);
+    try {
+      return await appel();
+    } finally {
+      dernierWorkday = Date.now();
+    }
+  });
+  fileWorkday = tour.catch(() => undefined);
+  return tour;
+}
+
+async function demanderWorkday(url, options) {
+  const pauses = (process.env.EMPLOIS_PAUSES_429_MS ?? "15000,30000,60000").split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+  for (let essai = 0; ; essai += 1) {
+    try {
+      return await tourWorkday(() => demander(url, options));
+    } catch (e) {
+      if (e?.statut !== 429 || essai >= pauses.length) throw e;
+      await PAUSE(pauses[essai]);
+    }
+  }
+}
+
+/** Ancienne recherche publique d'Eightfold (Netflix) : 10 offres par page. */
+async function eightfoldV2({ hote, domaine }, recherches) {
+  const vus = new Map();
+  for (const texte of recherches) {
+    for (let start = 0; start < 300; start += 10) {
+      const json = await demander(`https://${hote}/api/apply/v2/jobs?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&start=${start}&num=10&sort_by=relevance`, { navigateur: true });
+      const postes = Array.isArray(json?.positions) ? json.positions : null;
+      if (!postes) throw new ErreurSource("réponse inattendue");
+      for (const j of postes) {
+        const id = String(j.id ?? "");
+        if (!id || vus.has(id)) continue;
+        const url = String(j.canonicalPositionUrl ?? "");
+        const lieux = Array.isArray(j.locations) && j.locations.length ? j.locations : [j.location].filter(Boolean);
+        vus.set(id, {
+          natif: id,
+          titre: j.name,
+          lieu: lieux.join(" · "),
+          url: url.startsWith("https://") ? url : `https://${hote}/careers/job/${id}`,
+          date: dateDe(j.t_create ?? j.t_update),
+          extrait: texteBrut(j.job_description ?? ""),
+          equipe: typeof j.department === "string" ? j.department : "",
+          teletravail: /remote/i.test(`${j.work_location_option ?? ""} ${j.location ?? ""}`),
+        });
+      }
+      if (postes.length < 10 || start + 10 >= (json.count ?? 0)) break;
+      await PAUSE(800);
+    }
+  }
+  return [...vus.values()];
+}
 
 export const LECTEURS = {
   async greenhouse({ slug }) {
@@ -329,28 +457,35 @@ export const LECTEURS = {
         contrat: contratDuPoste("", j.employmentType),
       }));
   },
-  async smartrecruiters({ slug }) {
-    const offres = [];
-    for (let offset = 0; offset < 1000; offset += 100) {
-      const json = await demander(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(slug)}/postings?limit=100&offset=${offset}`);
-      const contenu = Array.isArray(json?.content) ? json.content : null;
-      if (!contenu) throw new ErreurSource("réponse inattendue");
-      if (offset === 0 && !json.totalFound) throw new ErreurSource("aucune offre", 404);
-      for (const j of contenu) {
-        offres.push({
-          natif: j.id,
-          titre: j.name,
-          lieu: [j.location?.city, j.location?.region, j.location?.country?.toUpperCase?.()].filter(Boolean).join(", "),
-          pays: j.location?.country ?? "",
-          url: `https://jobs.smartrecruiters.com/${encodeURIComponent(slug)}/${encodeURIComponent(j.id)}`,
-          date: dateDe(j.releasedDate),
-          extrait: "",
-          teletravail: j.location?.remote === true,
-        });
+  async smartrecruiters({ slug }, { recherches = [] } = {}) {
+    // Toutes les offres (1 000 au plus) ; au-delà (grandes entreprises : SAP…), en plus une recherche par mot.
+    const vus = new Map();
+    const lire = async (mot) => {
+      for (let offset = 0; offset < 1000; offset += 100) {
+        const json = await demander(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(slug)}/postings?limit=100&offset=${offset}${mot ? `&q=${encodeURIComponent(mot)}` : ""}`);
+        const contenu = Array.isArray(json?.content) ? json.content : null;
+        if (!contenu) throw new ErreurSource("réponse inattendue");
+        if (offset === 0 && !mot && !json.totalFound) throw new ErreurSource("aucune offre", 404);
+        for (const j of contenu) {
+          if (!j?.id || vus.has(j.id)) continue;
+          vus.set(j.id, {
+            natif: j.id,
+            titre: j.name,
+            lieu: [j.location?.city, j.location?.region, j.location?.country?.toUpperCase?.()].filter(Boolean).join(", "),
+            pays: j.location?.country ?? "",
+            url: `https://jobs.smartrecruiters.com/${encodeURIComponent(slug)}/${encodeURIComponent(j.id)}`,
+            date: dateDe(j.releasedDate),
+            extrait: "",
+            teletravail: j.location?.remote === true,
+          });
+        }
+        if (contenu.length < 100 || offset + 100 >= (json.totalFound ?? 0)) return json.totalFound ?? 0;
       }
-      if (offset + 100 >= (json.totalFound ?? 0)) break;
-    }
-    return offres;
+      return Infinity;
+    };
+    const total = await lire("");
+    if (total > 1000) for (const mot of recherches) await lire(mot);
+    return [...vus.values()];
   },
   async workable({ slug }) {
     const json = await demander(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(slug)}?details=true`);
@@ -382,18 +517,34 @@ export const LECTEURS = {
       contrat: contratDuPoste("", j.employment_type_code),
     }));
   },
-  async workday({ hote, tenant, site }, { recherches }) {
+  async workday({ hote, tenant, site }, { recherches, utile }) {
+    // Toutes les entreprises Workday partagent les mêmes serveurs, qui refusent
+    // les rafales (HTTP 429) : une requête à la fois (demanderWorkday), et on
+    // arrête un mot dès qu'une page n'apporte plus aucun titre utile.
     const vus = new Map();
+    let refusApresLecture = null;
     for (const texte of recherches) {
-      for (let offset = 0; offset < 400; offset += 20) {
-        const json = await demander(`https://${hote}/wday/cxs/${tenant}/${site}/jobs`, {
-          methode: "POST",
-          corps: { appliedFacets: {}, limit: 20, offset, searchText: texte },
-        });
+      for (let offset = 0; offset < 200; offset += 20) {
+        let json;
+        try {
+          json = await demanderWorkday(`https://${hote}/wday/cxs/${tenant}/${site}/jobs`, {
+            methode: "POST",
+            corps: { appliedFacets: {}, limit: 20, offset, searchText: texte },
+          });
+        } catch (e) {
+          // Toujours refusé après les pauses : on garde ce qui est déjà lu.
+          if (e?.statut === 429 && vus.size) {
+            refusApresLecture = e;
+            break;
+          }
+          throw e;
+        }
         const postes = Array.isArray(json?.jobPostings) ? json.jobPostings : null;
         if (!postes) throw new ErreurSource("réponse inattendue");
+        let utiles = 0;
         for (const j of postes) {
           if (!j.externalPath || vus.has(j.externalPath)) continue;
+          if (!utile || utile(j.title)) utiles += 1;
           vus.set(j.externalPath, {
             natif: j.externalPath,
             titre: j.title,
@@ -405,12 +556,15 @@ export const LECTEURS = {
           });
         }
         if (postes.length < 20 || offset + 20 >= (json.total ?? 0)) break;
+        if (utile && offset >= 20 && utiles === 0) break;
       }
+      if (refusApresLecture) break;
     }
     return [...vus.values()];
   },
   async eightfold({ hote, domaine }, { recherches }) {
     const vus = new Map();
+    let premiere = true;
     for (const texte of recherches) {
       let refus = 0;
       for (let start = 0; start < 300; start += 10) {
@@ -418,6 +572,9 @@ export const LECTEURS = {
         try {
           json = await demander(`https://${hote}/api/pcsx/search?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&location=&start=${start}&sort_by=timestamp`);
         } catch (e) {
+          // Netflix et d'autres n'ouvrent pas la recherche récente (« pcsx ») : HTTP 403 ou 404.
+          // Leur ancienne recherche publique (/api/apply/v2/jobs) rend les mêmes offres.
+          if (premiere && (e.statut === 403 || e.statut === 404)) return eightfoldV2({ hote, domaine }, recherches);
           // Microsoft limite fort (HTTP 429) : une pause, puis on garde ce qui est lu.
           if (e.statut === 429 && refus < 2) {
             refus += 1;
@@ -428,6 +585,7 @@ export const LECTEURS = {
           if (vus.size) break;
           throw e;
         }
+        premiere = false;
         const postes = Array.isArray(json?.data?.positions) ? json.data.positions : null;
         if (!postes) throw new ErreurSource("réponse inattendue");
         for (const j of postes) {
@@ -541,13 +699,259 @@ export const LECTEURS = {
     if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)");
     return [...vus.values()];
   },
+  async jibe({ hote, chemin = "" }) {
+    // Sites carrières « Jibe » (Google Cloud) : Booking.com… Toutes les offres, page par page.
+    const vus = new Map();
+    for (let page = 1; page <= 40; page += 1) {
+      const json = await demander(`https://${hote}/api/jobs?page=${page}&limit=100`, { navigateur: true });
+      const postes = Array.isArray(json?.jobs) ? json.jobs.map((j) => j?.data ?? j) : null;
+      if (!postes) throw new ErreurSource("réponse inattendue");
+      let nouveaux = 0;
+      for (const j of postes) {
+        const id = String(j?.slug ?? j?.req_id ?? "");
+        if (!id || vus.has(id)) continue;
+        nouveaux += 1;
+        vus.set(id, {
+          natif: id,
+          titre: j.title,
+          lieu: j.full_location || [j.city, j.state, j.country].filter(Boolean).join(", ") || j.location_name || "",
+          pays: j.country_code ?? "",
+          url: `https://${hote}/${chemin ? `${chemin}/` : ""}jobs/${encodeURIComponent(id)}?lang=${encodeURIComponent(j.language || "en-us")}`,
+          date: dateDe(j.posted_date ?? j.create_date),
+          extrait: texteBrut(j.description),
+          contrat: contratDuPoste("", j.employment_type),
+          equipe: (Array.isArray(j.categories) ? j.categories : []).map((c) => c?.name).filter(Boolean).join(", "),
+        });
+      }
+      const total = Number(json.totalCount ?? json.count ?? 0);
+      if (!nouveaux || (total && vus.size >= total)) break;
+    }
+    return [...vus.values()];
+  },
+  async uber() {
+    // API de la page carrières d'Uber : toutes les offres (environ 800), 50 par page.
+    const vus = new Map();
+    for (let page = 0; page < 40; page += 1) {
+      const json = await demander("https://www.uber.com/api/loadSearchJobsResults?localeCode=en", {
+        methode: "POST",
+        navigateur: true,
+        garderMethode: true,
+        entetes: { "x-csrf-token": "x", Origin: "https://www.uber.com", Referer: "https://www.uber.com/us/en/careers/list/" },
+        corps: { limit: 50, page, params: { department: [], lineOfBusinessName: [], location: [], programAndPlatform: [], team: [] } },
+      });
+      const postes = Array.isArray(json?.data?.results) ? json.data.results : null;
+      if (!postes) throw new ErreurSource("réponse inattendue");
+      let nouveaux = 0;
+      for (const j of postes) {
+        const id = String(j?.id ?? "");
+        if (!id || vus.has(id)) continue;
+        nouveaux += 1;
+        const lieux = [j.location, ...(Array.isArray(j.allLocations) ? j.allLocations : [])]
+          .filter(Boolean)
+          .map((l) => [l.city, l.region, l.countryName].filter(Boolean).join(", "))
+          .filter((v, i, t) => v && t.indexOf(v) === i);
+        vus.set(id, {
+          natif: id,
+          titre: j.title,
+          lieu: lieux.join(" · "),
+          pays: ISO3[String(j.location?.country ?? "").toUpperCase()] ?? "",
+          url: `https://www.uber.com/global/en/careers/list/${encodeURIComponent(id)}/`,
+          date: dateDe(j.creationDate ?? j.updatedDate),
+          extrait: texteBrut(String(j.description ?? "").replace(/[*#_]+/g, "")),
+          contrat: contratDuPoste("", j.timeType),
+          equipe: [j.department, j.team].filter(Boolean).join(" · "),
+        });
+      }
+      const total = Number(json.data.totalResults?.low ?? json.data.totalResults ?? 0);
+      if (!nouveaux || postes.length < 50 || (total && vus.size >= total)) break;
+      await PAUSE(300);
+    }
+    return [...vus.values()];
+  },
+  async tiktok(_entree, { recherches }) {
+    // API de lifeattiktok.com : il faut annoncer le site (en-tête website-path), sinon HTTP 400.
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let offset = 0; offset < 1000; offset += 100) {
+        const json = await demander("https://api.lifeattiktok.com/api/v1/public/supplier/search/job/posts", {
+          methode: "POST",
+          navigateur: true,
+          entetes: { "website-path": "tiktok", Origin: "https://lifeattiktok.com", Referer: "https://lifeattiktok.com/" },
+          corps: { keyword: texte, limit: 100, offset },
+        });
+        if (typeof json?.code === "number" && json.code !== 0) throw new ErreurSource(`refus du site (${couper(json.message ?? json.code, 60)})`);
+        const donnees = json?.data ?? {};
+        const postes = Array.isArray(donnees.job_post_list) ? donnees.job_post_list : trouverListe(donnees, ["id", "title"]);
+        if (!postes) throw new ErreurSource("réponse inattendue");
+        for (const j of postes) {
+          const id = String(j.id ?? j.code ?? "");
+          if (!id || vus.has(id)) continue;
+          const chaine = [];
+          for (let n = j.city_info, k = 0; n && k < 6; n = n.parent, k += 1) if (n.en_name || n.name) chaine.push(n.en_name || n.name);
+          vus.set(id, {
+            natif: id,
+            titre: j.title,
+            lieu: chaine.join(", "),
+            url: `https://lifeattiktok.com/search/${encodeURIComponent(id)}`,
+            date: dateDe(Number(j.publish_time) || j.publish_time),
+            extrait: texteBrut(`${j.description ?? ""} ${j.requirement ?? ""}`),
+            contrat: contratDuPoste("", j.recruit_type?.en_name),
+            equipe: j.job_category?.en_name ?? "",
+          });
+        }
+        const total = Number(donnees.count ?? donnees.total ?? 0);
+        if (postes.length < 100 || (total && offset + 100 >= total)) break;
+        await PAUSE(300);
+      }
+    }
+    return [...vus.values()];
+  },
+  async ibm(_entree, { recherches }) {
+    // Recherche du site carrières d'IBM (www.ibm.com/careers/search) : 100 offres par page.
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let from = 0; from < 1000; from += 100) {
+        const json = await demander("https://www-api.ibm.com/search/api/v2", {
+          methode: "POST",
+          navigateur: true,
+          entetes: { Origin: "https://www.ibm.com", Referer: "https://www.ibm.com/careers/search" },
+          corps: {
+            appId: "careers",
+            scopes: ["careers2"],
+            query: { bool: { must: [{ simple_query_string: { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } },
+            size: 100,
+            from,
+            sort: [{ _score: "desc" }],
+            lang: "zz",
+            localeSelector: {},
+            sm: { query: texte, lang: "zz" },
+          },
+        });
+        const resultats = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
+        if (!resultats) throw new ErreurSource("réponse inattendue");
+        for (const h of resultats) {
+          const s = h?._source ?? {};
+          const idPoste = String(s.field_text_01 ?? "").trim();
+          const id = idPoste || String(h?._id ?? "");
+          if (!id || vus.has(id) || !s.title) continue;
+          const adresse = idPoste ? `https://careers.ibm.com/careers/JobDetail?jobId=${encodeURIComponent(idPoste)}` : String(s.url ?? "");
+          vus.set(id, {
+            natif: id,
+            titre: decoderEntites(s.title),
+            lieu: [s.field_keyword_19, s.field_keyword_05].filter(Boolean).join(", "),
+            pays: String(s.field_keyword_05 ?? "").length <= 3 ? String(s.field_keyword_05 ?? "") : "",
+            url: adresse,
+            date: "",
+            extrait: texteBrut(s.description),
+            equipe: s.field_keyword_08 ?? "",
+            niveauIndice: s.field_keyword_18 ?? "",
+          });
+        }
+        const total = Number(json.hits.total?.value ?? json.hits.total ?? 0);
+        if (resultats.length < 100 || (total && from + 100 >= total)) break;
+        await PAUSE(300);
+      }
+    }
+    return [...vus.values()];
+  },
+  async meta() {
+    // metacareers.com : la page de recherche donne un jeton anonyme (LSD) ; une seule requête
+    // GraphQL rend toutes les offres. Son numéro (doc_id) change avec les versions du site :
+    // on le cherche dans la page, puis dans ses scripts.
+    const { texte: page } = await demander("https://www.metacareers.com/jobsearch/", { brut: true, navigateur: true });
+    const versOffres = (liste) =>
+      liste
+        .filter((j) => j && j.id && j.title)
+        .map((j) => ({
+          natif: String(j.id),
+          titre: decoderEntites(j.title),
+          lieu: (Array.isArray(j.locations) ? j.locations : []).map((l) => (typeof l === "string" ? l : l?.name ?? "")).filter(Boolean).join(" · "),
+          url: `https://www.metacareers.com/jobs/${encodeURIComponent(String(j.id))}/`,
+          date: "",
+          extrait: "",
+          equipe: [...(Array.isArray(j.teams) ? j.teams : []), ...(Array.isArray(j.sub_teams) ? j.sub_teams : [])].filter((t) => typeof t === "string").slice(0, 3).join(", "),
+        }));
+    // 1. Offres déjà dans la page (requête préchargée par le serveur).
+    const dansLaPage = [];
+    for (const m of page.matchAll(/\{"id":"\d{6,}","title":"/g)) {
+      const o = objetJsonA(page, m.index);
+      if (o) dansLaPage.push(o);
+    }
+    if (dansLaPage.length >= 20) return versOffres(dansLaPage);
+    // 2. Jeton anonyme et numéro de la requête.
+    const lsd = page.match(/"LSD",\[\],\{"token":"([^"]+)"/)?.[1] ?? page.match(/name="lsd" value="([^"]+)"/)?.[1];
+    if (!lsd) throw new ErreurSource("jeton LSD absent de la page");
+    let docId = null;
+    let variables = null;
+    const prechargee = page.match(/"queryID":"(\d+)","variables":(\{)(?:(?!"queryID")[^]){0,3000}?CareersJobSearchResults\w*Query/);
+    if (prechargee) {
+      docId = prechargee[1];
+      variables = objetJsonA(page, prechargee.index + prechargee[0].indexOf('"variables":') + 12);
+    }
+    docId ??= page.match(/CareersJobSearchResults(?:Data)?Query[^]{0,400}?"queryID":"(\d+)"/)?.[1] ?? null;
+    if (!docId) {
+      const scripts = [...new Set([...page.matchAll(/src="(https:\/\/static\.[a-z]+\.fbcdn\.net\/rsrc\.php\/[^"]+\.js[^"]*)"/g)].map((m) => decoderEntites(m[1])))];
+      for (const adresse of scripts.slice(0, 60)) {
+        const { texte: code } = await demander(adresse, { brut: true, navigateur: true }).catch(() => ({ texte: "" }));
+        docId = code.match(/"CareersJobSearchResults(?:Data)?Query_facebookRelayOperation",\[\],\(function\([^)]*\)\{[a-z]\.exports="(\d+)"/)?.[1] ?? null;
+        if (docId) break;
+      }
+    }
+    if (!docId) throw new ErreurSource("numéro de requête (doc_id) introuvable");
+    variables ??= {
+      search_input: { q: null, divisions: [], offices: [], roles: [], leadership_levels: [], saved_jobs: [], saved_searches: [], sub_teams: [], teams: [], is_leadership: false, is_remote_only: false, sort_by_new: true, results_per_page: null },
+    };
+    const { texte: brut } = await demander("https://www.metacareers.com/graphql", {
+      methode: "POST",
+      brut: true,
+      navigateur: true,
+      entetes: { "X-FB-LSD": lsd, "X-FB-Friendly-Name": "CareersJobSearchResultsDataQuery", Origin: "https://www.metacareers.com", Referer: "https://www.metacareers.com/jobsearch/" },
+      formulaire: { lsd, __a: "1", __user: "0", fb_api_caller_class: "RelayModern", fb_api_req_friendly_name: "CareersJobSearchResultsDataQuery", variables: JSON.stringify(variables), doc_id: docId, server_timestamps: "true" },
+    });
+    let json;
+    try {
+      json = JSON.parse(brut.replace(/^for \(;;\);/, "").split("\n")[0]);
+    } catch {
+      throw new ErreurSource("réponse illisible", 0, couper(brut, 160));
+    }
+    const liste = trouverListe(json?.data, ["id", "title"]);
+    if (!liste?.length) throw new ErreurSource(json?.errors?.length ? `requête refusée (${couper(json.errors[0]?.message ?? "", 60)})` : "aucune offre dans la réponse", 0, couper(brut, 160));
+    return versOffres(liste);
+  },
+  async successfactors({ hote, locale = "en_US" }, { recherches }) {
+    // Sites carrières SAP SuccessFactors (pages /search/, 25 lignes par page, chaque offre affichée deux fois).
+    const vus = new Map();
+    for (const texte of recherches) {
+      for (let debut = 0; debut < 500; debut += 25) {
+        const { texte: html } = await demander(`https://${hote}/search/?q=${encodeURIComponent(texte)}&locale=${encodeURIComponent(locale)}&startrow=${debut}`, { brut: true, navigateur: true });
+        const lignes = html.split(/<tr[^>]*class="[^"]*data-row/).slice(1);
+        let nouveaux = 0;
+        for (const bloc of lignes.length ? lignes : [html]) {
+          for (const m of bloc.matchAll(/<a[^>]+href="(\/job\/[^"]+?\/(\d{5,})\/?)"[^>]*>([\s\S]*?)<\/a>/g)) {
+            const titre = texteBrut(m[3], 160);
+            if (!titre || vus.has(m[2])) continue;
+            nouveaux += 1;
+            const lieu = bloc.match(/class="jobLocation[^"]*"[^>]*>([\s\S]*?)<\/span>/)?.[1];
+            const date = bloc.match(/class="jobDate[^"]*"[^>]*>([\s\S]*?)<\/span>/)?.[1];
+            vus.set(m[2], { natif: m[2], titre, lieu: lieu ? texteBrut(lieu, 140) : "", url: `https://${hote}${m[1]}`, date: date ? dateDe(texteBrut(date, 40)) : "", extrait: "" });
+            if (lignes.length) break;
+          }
+        }
+        const total = Number((html.match(/of\s*<b>([\d,.\s]+)<\/b>/i)?.[1] ?? "").replace(/\D/g, ""));
+        if (!nouveaux || (total && debut + 25 >= total)) break;
+        await PAUSE(500);
+      }
+    }
+    if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)");
+    return [...vus.values()];
+  },
   async muse() {
     const vus = new Map();
     for (const categorie of ["Marketing", "Sales", "Advertising and Marketing", "Account Management", "Business Operations", "Public Relations and Communications"]) {
       for (let page = 0; page < 20; page += 1) {
         let json;
         try {
-          json = await demander(`https://www.themuse.com/api/public/jobs?category=${encodeURIComponent(categorie)}&page=${page}`);
+          json = await demander(`https://www.themuse.com/api/public/jobs?category=${encodeURIComponent(categorie)}&page=${page}`, { navigateur: true });
         } catch (e) {
           if (page === 0 && (e.statut === 400 || e.statut === 404)) break;
           throw e;
@@ -580,7 +984,7 @@ const RECHERCHES_LIMITEES = ["marketing", "sales", "business development", "part
 
 /** Mots de recherche d'une entreprise lue par mots-clés (les autres plateformes rendent toutes leurs offres). */
 function recherchesPour(entree, motsPlus) {
-  const base = entree.ats === "apple" ? RECHERCHES_APPLE : entree.ats === "eightfold" ? RECHERCHES_LIMITEES : RECHERCHES;
+  const base = entree.ats === "apple" ? RECHERCHES_APPLE : entree.ats === "eightfold" || entree.ats === "workday" ? RECHERCHES_LIMITEES : RECHERCHES;
   return [...new Set([...base, ...motsPlus.slice(0, 5)])];
 }
 
@@ -678,16 +1082,19 @@ export function dansLesPays(offre, criteres) {
   return criteres.pays.includes(offre.p);
 }
 
-/** Ordre de rangement quand il faut se limiter (jamais montré comme un tri : l'appli classe elle-même). */
+/**
+ * Ordre de rangement quand il faut se limiter (jamais montré comme un tri :
+ * l'appli classe elle-même). Ce qui part en premier : stages, postes de
+ * direction, ventes loin des pays préférés.
+ */
 function priorite(o) {
   let s = 0;
-  if (o.e === "Apple" || o.e.startsWith("Apple ")) s += 100;
+  if (o.e === "Apple" || o.e.startsWith("Apple ")) s += 40;
   if (o.g) s += 20;
-  if (o.f === "m") s += 15;
-  else if (o.f === "v") s += 8;
-  if (o.n === "debut") s += 10;
-  if (o.n === "direction") s -= 15;
-  if (o.p === "FR" || o.p === "GB" || o.p === "US") s += 10;
+  s += { m: 25, p: 10, v: 5 }[o.f] ?? 0;
+  s += { debut: 12, "": 8, senior: -5, direction: -25, stage: -20 }[o.n] ?? 0;
+  s += { FR: 15, GB: 12, US: 8, IE: 4, CH: 4, NL: 4, BE: 4, LU: 4 }[o.p] ?? 0;
+  if (o.c === "cdd") s -= 5;
   return s;
 }
 
@@ -785,6 +1192,28 @@ async function parLots(taches, n, limite) {
 }
 
 /**
+ * Les entreprises Workday passent l'une après l'autre dans leur propre file
+ * (leurs serveurs refusent les rafales), en parallèle des autres sources ; le
+ * point de départ tourne à chaque recherche, pour que celles qu'un manque de
+ * temps aurait laissées de côté passent en premier la fois suivante.
+ */
+async function lireParVoies(entrees, taches, n, limite, maintenant = Date.now()) {
+  const workday = [];
+  const autres = [];
+  entrees.forEach((entree, i) => (entree.ats === "workday" ? workday : autres).push(i));
+  const decalage = workday.length ? Math.floor(maintenant / INTERVALLE_MS) % workday.length : 0;
+  const tournee = [...workday.slice(decalage), ...workday.slice(0, decalage)];
+  const [lus, lusWorkday] = await Promise.all([
+    parLots(autres.map((i) => taches[i]), Math.max(1, n - (tournee.length ? 1 : 0)), limite),
+    parLots(tournee.map((i) => taches[i]), 1, limite),
+  ]);
+  const resultats = new Array(taches.length);
+  autres.forEach((i, k) => (resultats[i] = lus[k]));
+  tournee.forEach((i, k) => (resultats[i] = lusWorkday[k]));
+  return resultats;
+}
+
+/**
  * Lit toutes les sources. `decouvertes` : { nom: { ats, slug, le } | { introuvable: le } }
  * (plateforme trouvée pour une entreprise sans plateforme connue).
  */
@@ -796,8 +1225,9 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
     .map((nom) => ({ nom, slugs: slugsDe(nom), ajoutee: true }));
   const entrees = [...sources, ...ajoutees];
   const nouvellesDecouvertes = { ...decouvertes };
+  const utile = (titre) => familleDuPoste(couper(titre, 160), criteres) !== null;
   const taches = entrees.map((entree) => async () => {
-    const options = { recherches: recherchesPour(entree, criteres.motsPlus) };
+    const options = { recherches: recherchesPour(entree, criteres.motsPlus), utile };
     // Plateforme connue.
     if (entree.ats) {
       try {
@@ -836,7 +1266,7 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
     nouvellesDecouvertes[entree.nom] = { introuvable: new Date(maintenant).toISOString() };
     return { entree, introuvable: true };
   });
-  const resultats = await parLots(taches, CONCURRENCE, limite);
+  const resultats = await lireParVoies(entrees, taches, CONCURRENCE, limite, maintenant);
   const offres = [];
   const bilanSources = [];
   const enEchec = new Set();
@@ -847,18 +1277,18 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
     const entree = r.entree ?? entrees[i];
     if (r.horsDelai) {
       horsDelai += 1;
-      bilanSources.push({ nom: entree.nom, etat: "attente" });
+      bilanSources.push({ nom: entree.nom, etat: "attente", ...(entree.grande ? { grande: true } : {}) });
       const connue = decouvertes[entree.nom];
       enEchec.add(entree.ats ? `${entree.ats}:${entree.nom}` : connue?.ats ? `${connue.ats}:${connue.slug}` : "");
       continue;
     }
     if (r.introuvable) {
-      bilanSources.push({ nom: entree.nom, etat: "introuvable", ajoutee: entree.ajoutee === true });
+      bilanSources.push({ nom: entree.nom, etat: "introuvable", ajoutee: entree.ajoutee === true, ...(entree.grande ? { grande: true } : {}) });
       continue;
     }
     if (r.erreur) {
       enEchec.add(r.source);
-      bilanSources.push({ nom: entree.nom, etat: "echec", erreur: couper(r.erreur, 80), plateforme: r.source.split(":")[0] });
+      bilanSources.push({ nom: entree.nom, etat: "echec", erreur: couper(r.erreur, 80), plateforme: r.source.split(":")[0], ...(entree.grande ? { grande: true } : {}) });
       continue;
     }
     let gardees = 0;
@@ -872,7 +1302,7 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
       offres.push(o);
       gardees += 1;
     }
-    bilanSources.push({ nom: entree.nom, etat: "ok", lues: r.brutes.length, gardees, plateforme: r.source.split(":")[0], ajoutee: entree.ajoutee === true });
+    bilanSources.push({ nom: entree.nom, etat: "ok", lues: r.brutes.length, gardees, plateforme: r.source.split(":")[0], ajoutee: entree.ajoutee === true, ...(entree.grande ? { grande: true } : {}) });
   }
   return { offres, bilanSources, enEchec, horsPays, horsDelai, decouvertes: nouvellesDecouvertes };
 }
@@ -999,7 +1429,63 @@ function premiereRecherche(etat) {
   return !etat || !etat.derniereRecherche;
 }
 
+/** Lecteurs propres à une entreprise ou à une plateforme d'entreprise (les autres plateformes sont des API documentées). */
+const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "uber", "tiktok", "ibm", "meta", "jibe", "successfactors", "smartrecruiters"]);
+
+/**
+ * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque site
+ * carrières à lecteur propre, lu pour le seul mot « marketing ». Rien n'est
+ * écrit dans la base ; le résultat ne s'affiche que dans le terminal.
+ */
+export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000 } = {}) {
+  const cherches = noms.map((n) => n.toLowerCase());
+  const choisies = sources.filter((s) => s.ats && lecteurs[s.ats] && (cherches.length ? cherches.some((n) => s.nom.toLowerCase().includes(n)) : LECTEURS_A_ESSAYER.has(s.ats)));
+  const criteres = lireCriteres({});
+  const utile = (titre) => familleDuPoste(couper(titre, 160), criteres) !== null;
+  const taches = choisies.map((entree) => async () => {
+    const debut = Date.now();
+    let minuterie;
+    try {
+      const brutes = await Promise.race([
+        lecteurs[entree.ats](entree, { recherches: ["marketing"], utile }),
+        new Promise((_, rejeter) => {
+          minuterie = setTimeout(() => rejeter(new ErreurSource(`trop long (plus de ${Math.round(delaiMs / 1000)} s)`)), delaiMs);
+        }),
+      ]);
+      const retenues = brutes.filter((b) => b?.titre && /^https:\/\//.test(String(b.url ?? "")) && familleDuPoste(couper(b.titre, 160), criteres));
+      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper((retenues[0] ?? brutes[0])?.titre ?? "", 60), secondes: Math.round((Date.now() - debut) / 1000) };
+    } catch (e) {
+      return { entree, erreur: e?.message ?? String(e), extrait: e?.extrait ? couper(e.extrait, 120) : "" };
+    } finally {
+      clearTimeout(minuterie);
+    }
+  });
+  // Workday : une entreprise après l'autre (voir lireParVoies), dans la même limite de 8 minutes.
+  const resultats = await lireParVoies(choisies, taches, 6, Date.now() + 8 * 60_000);
+  let bons = 0;
+  for (const [i, r] of resultats.entries()) {
+    if (!r) continue;
+    if (r.horsDelai) {
+      journal(`  … ${choisies[i].nom} : pas essayé (temps écoulé)`);
+      continue;
+    }
+    if (r.erreur) {
+      journal(`  ✗ ${r.entree.nom} : ${r.erreur}${r.extrait ? ` — réponse : ${r.extrait}` : ""}`);
+      continue;
+    }
+    bons += 1;
+    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »)` : ""}, ${r.secondes} s`);
+  }
+  journal(`Sites carrières essayés : ${bons}/${choisies.length} lus.`);
+  return { bons, total: choisies.length };
+}
+
 async function principal() {
+  if (process.argv.includes("--essai")) {
+    const noms = process.argv.slice(process.argv.indexOf("--essai") + 1).filter((a) => !a.startsWith("--"));
+    await essayerSources({ noms });
+    return;
+  }
   const compteTexte = process.env.RAPPELS_COMPTE ?? "";
   if (!compteTexte) {
     console.log("Offres d'emploi : pas encore configurées (relance « bash actualites.sh » dans Cloud Shell).");
