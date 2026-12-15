@@ -18,6 +18,9 @@
 // « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des sites à
 // lecteur propre, pour le seul mot « marketing », sans rien écrire.
 //
+// Workday (n°42) : requêtes faites par curl (son pare-feu refuse le moteur
+// réseau de Node), une à la fois, avec le nom honnête du relais.
+//
 // Garde toutes les offres marketing, ventes et proches (aucun tri caché :
 // seules les offres hors des pays choisis sont écartées, et comptées), puis
 // les range dans espaces/{uid}/emplois/offres-{n} (lots d'environ 850 Ko) et
@@ -27,6 +30,7 @@
 // Le dépôt est public : le journal n'affiche QUE des nombres (jamais un nom
 // d'entreprise, un critère ou une offre).
 
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import { jetonAcces, versFirestore, versJs } from "./rappels.mjs";
@@ -43,6 +47,7 @@ const GARDER_SI_ECHEC_MS = 21 * 24 * 3600_000;
 const REDECOUVRIR_MS = 7 * 24 * 3600_000;
 const RECENTS_MAX = 300;
 const NAVIGATEUR = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const UA_RELAIS = "cockpit-relais/1.0 (lecture des offres publiques)";
 const PAUSE = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------
@@ -179,6 +184,28 @@ export function paysDuLieu(lieu, indice = "") {
   return "";
 }
 
+/**
+ * Lieu d'une offre Workday. Une offre sur deux dit seulement « 2 Locations » :
+ * le premier lieu est alors dans son adresse (/job/London/…).
+ */
+export function lieuWorkday(locationsText, externalPath) {
+  const texte = String(locationsText ?? "").trim();
+  const plusieurs = texte.match(/^(\d+)\s+locations?$/i);
+  if (texte && !plusieurs) return texte;
+  const segment = /^\/job\/([^/]+)\//.exec(String(externalPath ?? ""))?.[1];
+  if (!segment) return texte;
+  let lisible = segment;
+  try {
+    lisible = decodeURIComponent(segment);
+  } catch {
+    // Adresse mal encodée : le segment tel quel.
+  }
+  lisible = lisible.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!plusieurs) return lisible;
+  const autres = Number(plusieurs[1]) - 1;
+  return autres > 0 ? `${lisible} (+${autres} autre${autres > 1 ? "s" : ""} lieu${autres > 1 ? "x" : ""})` : lisible;
+}
+
 export function estTeletravail(...textes) {
   return textes.some((t) => /\b(remote|télétravail|teletravail|anywhere|home[- ]based|work from home|distributed)\b/i.test(String(t ?? "")));
 }
@@ -244,6 +271,15 @@ export function idOffre(source, natif) {
 // Accès réseau
 // ---------------------------------------------------------------------------
 
+/** Début d'une réponse JSON inattendue (pour l'essai dans Cloud Shell). */
+const extraitDe = (valeur) => {
+  try {
+    return couper(JSON.stringify(valeur ?? null) ?? "", 160);
+  } catch {
+    return "";
+  }
+};
+
 class ErreurSource extends Error {
   /** `extrait` : début de la réponse refusée (pour l'essai dans Cloud Shell, jamais dans le journal public). */
   constructor(message, statut = 0, extrait = "") {
@@ -266,7 +302,7 @@ async function demander(url, { methode = "GET", corps, formulaire, entetes = {},
       reponse = await fetch(adresse, {
         method: methode,
         headers: {
-          "User-Agent": navigateur ? NAVIGATEUR : "cockpit-relais/1.0 (lecture des offres publiques)",
+          "User-Agent": navigateur ? NAVIGATEUR : UA_RELAIS,
           Accept: brut ? "text/html,application/json;q=0.9,*/*;q=0.8" : "application/json",
           ...(corps ? { "Content-Type": "application/json" } : {}),
           ...(formulaire ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
@@ -295,6 +331,38 @@ async function demander(url, { methode = "GET", corps, formulaire, entetes = {},
   } catch {
     throw new ErreurSource("réponse illisible");
   }
+}
+
+/**
+ * Même requête JSON, faite par curl (Workday, n°42) : le pare-feu de Workday
+ * refuse (HTTP 429) les requêtes du moteur réseau de Node quel que soit le
+ * rythme, et répond aux mêmes faites par curl depuis la même machine.
+ * curl absent : erreur marquée `sansCurl` (on repasse alors par fetch).
+ */
+function demanderCurl(url, { methode = "GET", corps, entetes = {}, navigateur = false } = {}) {
+  const args = ["-sS", "--compressed", "--max-time", String(Math.ceil(DELAI_REQUETE_MS / 1000)), "-X", methode, "-w", "\n%{http_code}", "-A", navigateur ? NAVIGATEUR : UA_RELAIS, "-H", "Accept: application/json"];
+  if (corps) args.push("-H", "Content-Type: application/json", "--data-raw", JSON.stringify(corps));
+  for (const [cle, valeur] of Object.entries(entetes)) args.push("-H", `${cle}: ${valeur}`);
+  args.push(url);
+  return new Promise((resoudre, rejeter) => {
+    execFile(process.env.EMPLOIS_CURL || "curl", args, { maxBuffer: 32 * 1024 * 1024, timeout: DELAI_REQUETE_MS + 5000, encoding: "utf8" }, (err, sortie) => {
+      if (err) {
+        if (err.code === "ENOENT" || err.code === "EACCES") return rejeter(Object.assign(new ErreurSource("curl absent"), { sansCurl: true }));
+        if (err.code === 28 || err.killed) return rejeter(new ErreurSource("délai dépassé"));
+        if (err.code === 6 || err.code === 7) return rejeter(new ErreurSource("réseau injoignable"));
+        return rejeter(new ErreurSource(`curl : erreur ${err.code ?? "inconnue"}`));
+      }
+      const fin = sortie.lastIndexOf("\n");
+      const statut = Number(sortie.slice(fin + 1).trim());
+      const texte = fin >= 0 ? sortie.slice(0, fin) : "";
+      if (!Number.isInteger(statut) || statut < 200 || statut >= 300) return rejeter(new ErreurSource(`HTTP ${statut || "?"}`, statut || 0, couper(texte, 160)));
+      try {
+        resoudre(JSON.parse(texte));
+      } catch {
+        rejeter(new ErreurSource("réponse illisible", 0, couper(texte, 160)));
+      }
+    });
+  });
 }
 
 /** Plus grand tableau d'objets portant `cles` dans une réponse JSON (forme qui change d'une version à l'autre). */
@@ -348,7 +416,21 @@ const PLATEFORMES_AUTO = ["greenhouse", "lever", "ashby", "smartrecruiters", "wo
 // Workday (n°41) : ses serveurs refusent les rafales (HTTP 429), même entre
 // entreprises différentes. Une requête Workday à la fois, au moins 0,8 s
 // d'écart, et après un refus une pause (15 s, 30 s, 60 s) avant de réessayer.
+// n°42 : ces refus visaient surtout le moteur réseau de Node (voir
+// demanderCurl) ; les requêtes Workday passent donc par curl.
 const nombreEnv = (nom, defaut) => (process.env[nom] !== undefined && Number.isFinite(Number(process.env[nom])) ? Number(process.env[nom]) : defaut);
+let curlAbsent = false;
+async function transportWorkday(url, options) {
+  if (!curlAbsent && process.env.EMPLOIS_WORKDAY_TRANSPORT !== "fetch") {
+    try {
+      return await demanderCurl(url, options);
+    } catch (e) {
+      if (!e?.sansCurl) throw e;
+      curlAbsent = true;
+    }
+  }
+  return demander(url, options);
+}
 let fileWorkday = Promise.resolve();
 let dernierWorkday = 0;
 function tourWorkday(appel) {
@@ -365,11 +447,11 @@ function tourWorkday(appel) {
   return tour;
 }
 
-async function demanderWorkday(url, options) {
-  const pauses = (process.env.EMPLOIS_PAUSES_429_MS ?? "15000,30000,60000").split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+async function demanderWorkday(url, options, pausesImposees = null) {
+  const pauses = pausesImposees ?? (process.env.EMPLOIS_PAUSES_429_MS ?? "15000,30000,60000").split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 0);
   for (let essai = 0; ; essai += 1) {
     try {
-      return await tourWorkday(() => demander(url, options));
+      return await tourWorkday(() => transportWorkday(url, options));
     } catch (e) {
       if (e?.statut !== 429 || essai >= pauses.length) throw e;
       await PAUSE(pauses[essai]);
@@ -384,7 +466,7 @@ async function eightfoldV2({ hote, domaine }, recherches) {
     for (let start = 0; start < 300; start += 10) {
       const json = await demander(`https://${hote}/api/apply/v2/jobs?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&start=${start}&num=10&sort_by=relevance`, { navigateur: true });
       const postes = Array.isArray(json?.positions) ? json.positions : null;
-      if (!postes) throw new ErreurSource("réponse inattendue");
+      if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
       for (const j of postes) {
         const id = String(j.id ?? "");
         if (!id || vus.has(id)) continue;
@@ -411,7 +493,7 @@ async function eightfoldV2({ hote, domaine }, recherches) {
 export const LECTEURS = {
   async greenhouse({ slug }) {
     const json = await demander(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs?content=true`);
-    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue");
+    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
     return json.jobs.map((j) => ({
       natif: j.id,
       titre: j.title,
@@ -429,7 +511,7 @@ export const LECTEURS = {
       if (e.statut !== 404) throw e;
       json = await demander(`https://api.eu.lever.co/v0/postings/${encodeURIComponent(slug)}?mode=json`);
     }
-    if (!Array.isArray(json)) throw new ErreurSource("réponse inattendue");
+    if (!Array.isArray(json)) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
     return json.map((j) => ({
       natif: j.id,
       titre: j.text,
@@ -443,7 +525,7 @@ export const LECTEURS = {
   },
   async ashby({ slug }) {
     const json = await demander(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}?includeCompensation=false`);
-    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue");
+    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
     return json.jobs
       .filter((j) => j.isListed !== false)
       .map((j) => ({
@@ -464,7 +546,7 @@ export const LECTEURS = {
       for (let offset = 0; offset < 1000; offset += 100) {
         const json = await demander(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(slug)}/postings?limit=100&offset=${offset}${mot ? `&q=${encodeURIComponent(mot)}` : ""}`);
         const contenu = Array.isArray(json?.content) ? json.content : null;
-        if (!contenu) throw new ErreurSource("réponse inattendue");
+        if (!contenu) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         if (offset === 0 && !mot && !json.totalFound) throw new ErreurSource("aucune offre", 404);
         for (const j of contenu) {
           if (!j?.id || vus.has(j.id)) continue;
@@ -489,7 +571,7 @@ export const LECTEURS = {
   },
   async workable({ slug }) {
     const json = await demander(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(slug)}?details=true`);
-    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue");
+    if (!Array.isArray(json?.jobs)) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
     return json.jobs.map((j) => ({
       natif: j.shortcode ?? j.id ?? j.url,
       titre: j.title,
@@ -504,7 +586,7 @@ export const LECTEURS = {
   },
   async recruitee({ slug }) {
     const json = await demander(`https://${encodeURIComponent(slug)}.recruitee.com/api/offers/`);
-    if (!Array.isArray(json?.offers)) throw new ErreurSource("réponse inattendue");
+    if (!Array.isArray(json?.offers)) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
     return json.offers.map((j) => ({
       natif: j.id,
       titre: j.title,
@@ -517,48 +599,60 @@ export const LECTEURS = {
       contrat: contratDuPoste("", j.employment_type_code),
     }));
   },
-  async workday({ hote, tenant, site }, { recherches, utile }) {
+  async workday({ hote, tenant, site }, { recherches, utile, limite = 0, pagesMax = 10, pauses429 = null }) {
     // Toutes les entreprises Workday partagent les mêmes serveurs, qui refusent
     // les rafales (HTTP 429) : une requête à la fois (demanderWorkday), et on
     // arrête un mot dès qu'une page n'apporte plus aucun titre utile.
+    // Le nombre total d'offres n'est juste que sur la première page (les
+    // suivantes disent 0) : on le lit une fois par mot.
     const vus = new Map();
-    let refusApresLecture = null;
+    let arret = false;
     for (const texte of recherches) {
-      for (let offset = 0; offset < 200; offset += 20) {
+      let total = 0;
+      for (let page = 0; page < Math.min(pagesMax, 10); page += 1) {
+        const offset = page * 20;
+        // Temps de la recherche écoulé : on garde ce qui est lu.
+        if (limite && vus.size && Date.now() > limite) {
+          arret = true;
+          break;
+        }
         let json;
         try {
-          json = await demanderWorkday(`https://${hote}/wday/cxs/${tenant}/${site}/jobs`, {
-            methode: "POST",
-            corps: { appliedFacets: {}, limit: 20, offset, searchText: texte },
-          });
+          json = await demanderWorkday(
+            `https://${hote}/wday/cxs/${tenant}/${site}/jobs`,
+            { methode: "POST", corps: { appliedFacets: {}, limit: 20, offset, searchText: texte } },
+            pauses429,
+          );
         } catch (e) {
           // Toujours refusé après les pauses : on garde ce qui est déjà lu.
           if (e?.statut === 429 && vus.size) {
-            refusApresLecture = e;
+            arret = true;
             break;
           }
           throw e;
         }
         const postes = Array.isArray(json?.jobPostings) ? json.jobPostings : null;
-        if (!postes) throw new ErreurSource("réponse inattendue");
+        if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
+        if (page === 0) total = Number(json.total) || 0;
         let utiles = 0;
         for (const j of postes) {
           if (!j.externalPath || vus.has(j.externalPath)) continue;
           if (!utile || utile(j.title)) utiles += 1;
+          const lieu = lieuWorkday(j.locationsText, j.externalPath);
           vus.set(j.externalPath, {
             natif: j.externalPath,
             titre: j.title,
-            lieu: j.locationsText ?? "",
+            lieu,
             url: `https://${hote}/${site}${j.externalPath}`,
             date: dateDe(j.postedOn),
             extrait: "",
-            teletravail: estTeletravail(j.remoteType, j.locationsText),
+            teletravail: estTeletravail(j.remoteType, lieu),
           });
         }
-        if (postes.length < 20 || offset + 20 >= (json.total ?? 0)) break;
-        if (utile && offset >= 20 && utiles === 0) break;
+        if (postes.length < 20 || (total && offset + 20 >= total)) break;
+        if (utile && page >= 1 && utiles === 0) break;
       }
-      if (refusApresLecture) break;
+      if (arret) break;
     }
     return [...vus.values()];
   },
@@ -587,7 +681,7 @@ export const LECTEURS = {
         }
         premiere = false;
         const postes = Array.isArray(json?.data?.positions) ? json.data.positions : null;
-        if (!postes) throw new ErreurSource("réponse inattendue");
+        if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const j of postes) {
           const id = String(j.id ?? j.positionUrl ?? "");
           if (!id || vus.has(id)) continue;
@@ -614,7 +708,7 @@ export const LECTEURS = {
       for (let offset = 0; offset < 600; offset += 100) {
         const json = await demander(`https://www.amazon.jobs/en/search.json?base_query=${encodeURIComponent(texte)}&offset=${offset}&result_limit=100&sort=recent`);
         const postes = Array.isArray(json?.jobs) ? json.jobs : null;
-        if (!postes) throw new ErreurSource("réponse inattendue");
+        if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const j of postes) {
           const id = String(j.id_icims ?? j.id ?? j.job_path ?? "");
           if (!id || vus.has(id)) continue;
@@ -653,7 +747,7 @@ export const LECTEURS = {
           corps: { query: texte, filters: {}, page, locale: "en-us", sort: "newest", format: { longDate: "MMMM D, YYYY", mediumDate: "MMM D, YYYY" } },
         });
         const postes = Array.isArray(json?.res?.searchResults) ? json.res.searchResults : null;
-        if (!postes) throw new ErreurSource("réponse inattendue");
+        if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const j of postes) {
           const id = String(j.positionId ?? j.id ?? "");
           if (!id || vus.has(id)) continue;
@@ -682,10 +776,25 @@ export const LECTEURS = {
   },
   async google(_entree, { recherches }) {
     // Page de résultats publique, sans API : liens d'offres seulement (titre tiré de l'adresse).
+    // Depuis l'Europe (Cloud Shell), google.com montre d'abord sa page de choix
+    // des cookies : le cookie que Google pose une fois ce choix fait (SOCS) la passe.
     const vus = new Map();
+    let recue = "";
     for (const texte of recherches) {
       for (let page = 1; page <= 10; page += 1) {
-        const { texte: html } = await demander(`https://www.google.com/about/careers/applications/jobs/results?q=${encodeURIComponent(`"${texte}"`)}&page=${page}`, { brut: true, navigateur: true });
+        const { texte: html, reponse } = await demander(`https://www.google.com/about/careers/applications/jobs/results?q=${encodeURIComponent(`"${texte}"`)}&page=${page}`, {
+          brut: true,
+          navigateur: true,
+          entetes: { Cookie: "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg" },
+        });
+        if (!recue) {
+          try {
+            const u = new URL(reponse?.url || "");
+            recue = `page reçue : ${u.host}${u.pathname} — ${couper(texteBrut(html), 100)}`;
+          } catch {
+            recue = couper(texteBrut(html), 140);
+          }
+        }
         let nouveaux = 0;
         for (const m of html.matchAll(/jobs\/results\/(\d{6,})-([a-z0-9-]+)/g)) {
           if (vus.has(m[1])) continue;
@@ -696,7 +805,7 @@ export const LECTEURS = {
         if (!nouveaux) break;
       }
     }
-    if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)");
+    if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)", 0, recue);
     return [...vus.values()];
   },
   async jibe({ hote, chemin = "" }) {
@@ -705,7 +814,7 @@ export const LECTEURS = {
     for (let page = 1; page <= 40; page += 1) {
       const json = await demander(`https://${hote}/api/jobs?page=${page}&limit=100`, { navigateur: true });
       const postes = Array.isArray(json?.jobs) ? json.jobs.map((j) => j?.data ?? j) : null;
-      if (!postes) throw new ErreurSource("réponse inattendue");
+      if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
       let nouveaux = 0;
       for (const j of postes) {
         const id = String(j?.slug ?? j?.req_id ?? "");
@@ -740,7 +849,7 @@ export const LECTEURS = {
         corps: { limit: 50, page, params: { department: [], lineOfBusinessName: [], location: [], programAndPlatform: [], team: [] } },
       });
       const postes = Array.isArray(json?.data?.results) ? json.data.results : null;
-      if (!postes) throw new ErreurSource("réponse inattendue");
+      if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
       let nouveaux = 0;
       for (const j of postes) {
         const id = String(j?.id ?? "");
@@ -782,7 +891,7 @@ export const LECTEURS = {
         if (typeof json?.code === "number" && json.code !== 0) throw new ErreurSource(`refus du site (${couper(json.message ?? json.code, 60)})`);
         const donnees = json?.data ?? {};
         const postes = Array.isArray(donnees.job_post_list) ? donnees.job_post_list : trouverListe(donnees, ["id", "title"]);
-        if (!postes) throw new ErreurSource("réponse inattendue");
+        if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const j of postes) {
           const id = String(j.id ?? j.code ?? "");
           if (!id || vus.has(id)) continue;
@@ -828,7 +937,7 @@ export const LECTEURS = {
           },
         });
         const resultats = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
-        if (!resultats) throw new ErreurSource("réponse inattendue");
+        if (!resultats) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const h of resultats) {
           const s = h?._source ?? {};
           const idPoste = String(s.field_text_01 ?? "").trim();
@@ -1227,7 +1336,7 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
   const nouvellesDecouvertes = { ...decouvertes };
   const utile = (titre) => familleDuPoste(couper(titre, 160), criteres) !== null;
   const taches = entrees.map((entree) => async () => {
-    const options = { recherches: recherchesPour(entree, criteres.motsPlus), utile };
+    const options = { recherches: recherchesPour(entree, criteres.motsPlus), utile, limite };
     // Plateforme connue.
     if (entree.ats) {
       try {
@@ -1434,7 +1543,8 @@ const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "w
 
 /**
  * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque site
- * carrières à lecteur propre, lu pour le seul mot « marketing ». Rien n'est
+ * carrières à lecteur propre, lu pour le seul mot « marketing » (Workday : sa
+ * première page seulement, pour que les 17 passent dans le temps). Rien n'est
  * écrit dans la base ; le résultat ne s'affiche que dans le terminal.
  */
 export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000 } = {}) {
@@ -1447,7 +1557,8 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
     let minuterie;
     try {
       const brutes = await Promise.race([
-        lecteurs[entree.ats](entree, { recherches: ["marketing"], utile }),
+        // Workday : la première page suffit à vérifier l'accès, et un refus ne retient que 3 s.
+        lecteurs[entree.ats](entree, { recherches: ["marketing"], utile, pagesMax: 1, pauses429: [3000] }),
         new Promise((_, rejeter) => {
           minuterie = setTimeout(() => rejeter(new ErreurSource(`trop long (plus de ${Math.round(delaiMs / 1000)} s)`)), delaiMs);
         }),
@@ -1476,6 +1587,7 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
     bons += 1;
     journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »)` : ""}, ${r.secondes} s`);
   }
+  if (choisies.some((s) => s.ats === "workday")) journal(`  (Workday lu par ${curlAbsent || process.env.EMPLOIS_WORKDAY_TRANSPORT === "fetch" ? "fetch : curl absent" : "curl"})`);
   journal(`Sites carrières essayés : ${bons}/${choisies.length} lus.`);
   return { bons, total: choisies.length };
 }
