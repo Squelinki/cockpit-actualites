@@ -12,11 +12,13 @@
 // signée avec la clé du relais (VAPID, RFC 8292). Aucune dépendance : seulement
 // le module crypto de Node.
 //
-// « L'essentiel du jour » (modele « essentiel ») : le texte est composé ici, au
-// moment de l'envoi, avec les actualités que relais.mjs vient de lire
-// (actualites*.json, à côté de ce fichier) : pour chaque rubrique choisie dans
-// l'appli (plan.essentiel : flux de la rubrique), l'histoire du jour racontée
-// par le plus de médias. Sans titre à résumer, rien ne part.
+// « L'essentiel du jour » / « TL;DR du jour » (modele « essentiel ») : le texte
+// est composé ici, au moment de l'envoi, avec les actualités que relais.mjs
+// vient de lire (actualites*.json, à côté de ce fichier) : pour chaque rubrique
+// choisie dans l'appli (plan.essentiel : flux de la rubrique), les premières
+// infos du TL;DR de la page Actualités (tldr.mjs, même calcul que l'appli,
+// n°41), numérotées, avec le nombre de médias qui en parlent. Sans titre à
+// résumer, rien ne part.
 //
 // Le propriétaire (plan.espace « cockpit ») reçoit dans son état un résumé des
 // autres espaces (Maison Alix) : appareils abonnés et dernier envoi de chacun,
@@ -416,10 +418,52 @@ export function histoiresDuJour(articles) {
 }
 
 /**
- * Texte de « L'essentiel du jour » : une ligne par histoire retenue
- * (« 👗 Titre · Le Monde +2 »), ou null s'il n'y a rien à résumer.
+ * TL;DR des pages Actualités (n°41), empaqueté pour le relais dans tldr.mjs
+ * (construire-tldr.mjs) : la notification annonce les infos que la page montre.
+ * Absent ou illisible : null, et l'ancien calcul prend le relais.
  */
-export function composerEssentiel(config, maintenant, actus = lecteurActus()) {
+export async function chargerTldr(chemin = "./tldr.mjs") {
+  try {
+    const module = await import(new URL(chemin, import.meta.url).href);
+    return typeof module.tldrPourNotification === "function" ? module : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Ancien calcul (sans tldr.mjs) : les histoires racontées par le plus de médias. */
+function histoiresSimples(flux, section, config, maintenant, actus) {
+  const articles = [];
+  for (const url of section.urls.slice(0, 300)) {
+    const f = flux[url];
+    if (!f?.ok || !Array.isArray(f.items)) continue;
+    const { nom, langue } = actus.source(url);
+    for (const item of f.items) {
+      const date = Date.parse(item?.publishDate);
+      const titre = typeof item?.title === "string" ? item.title.replace(/\s+/g, " ").trim() : "";
+      if (!titre || titre.length < 20 || PAS_UNE_NOUVELLE.test(titre)) continue;
+      if (!(date > maintenant - FENETRE_ESSENTIEL_MS && date <= maintenant + 3600_000)) continue;
+      articles.push({ titre, source: nom || "?", langue, date, mots: motsDuTitre(titre) });
+    }
+  }
+  const infos = [];
+  for (const h of histoiresDuJour(articles)) {
+    const enFrancais = h.articles.filter((a) => a.langue === "fr");
+    if (config.francais && enFrancais.length === 0) continue;
+    const principal = (config.francais ? enFrancais : h.articles)[0];
+    const autres = [...new Set(h.articles.map((a) => a.source))].filter((nom) => nom !== principal.source);
+    infos.push({ titre: principal.titre, sources: [principal.source, ...autres] });
+  }
+  return infos;
+}
+
+/**
+ * Texte de « L'essentiel du jour » / « TL;DR du jour » : une ligne numérotée
+ * par info (« 1. 💻 Titre (5 médias) »), rubrique par rubrique, les premières
+ * du TL;DR de la page (avec `tldr`, voir chargerTldr), ou null s'il n'y a rien
+ * à résumer. Une même info dans deux rubriques n'est dite qu'une fois.
+ */
+export function composerEssentiel(config, maintenant, actus = lecteurActus(), tldr = null) {
   if (!config || !Array.isArray(config.sections)) return null;
   const parSection = Math.min(3, Math.max(1, Number(config.parSection) || 1));
   const lignes = [];
@@ -428,35 +472,35 @@ export function composerEssentiel(config, maintenant, actus = lecteurActus()) {
     if (!section || typeof section.rubrique !== "string" || !Array.isArray(section.urls)) continue;
     const flux = actus.rubrique(section.rubrique);
     if (!flux) continue;
-    const articles = [];
-    for (const url of section.urls.slice(0, 300)) {
-      const f = flux[url];
-      if (!f?.ok || !Array.isArray(f.items)) continue;
-      const { nom, langue } = actus.source(url);
-      for (const item of f.items) {
-        const date = Date.parse(item?.publishDate);
-        const titre = typeof item?.title === "string" ? item.title.replace(/\s+/g, " ").trim() : "";
-        if (!titre || titre.length < 20 || PAS_UNE_NOUVELLE.test(titre)) continue;
-        if (!(date > maintenant - FENETRE_ESSENTIEL_MS && date <= maintenant + 3600_000)) continue;
-        articles.push({ titre, source: nom || "?", langue, date, mots: motsDuTitre(titre) });
-      }
+    let infos;
+    try {
+      infos = tldr ? tldr.tldrPourNotification(flux, section.rubrique, section.urls.slice(0, 300), maintenant, { nombre: parSection + 3, francais: config.francais === true }) : null;
+    } catch {
+      infos = null;
     }
+    // Rien du TL;DR (flux inconnus du calcul : appli pas encore à jour) : l'ancien calcul.
+    if (!infos?.length) infos = histoiresSimples(flux, section, config, maintenant, actus);
     let pris = 0;
-    for (const h of histoiresDuJour(articles)) {
+    for (const info of infos) {
       if (pris >= parSection) break;
-      const enFrancais = h.articles.filter((a) => a.langue === "fr");
-      if (config.francais && enFrancais.length === 0) continue;
-      const principal = (config.francais ? enFrancais : h.articles)[0];
+      const mots = motsDuTitre(info.titre);
       // Une même histoire dans deux rubriques : une seule fois.
-      if (dejaDits.some((mots) => principal.mots.filter((m) => mots.includes(m)).length >= Math.max(2, Math.ceil(principal.mots.length * 0.5)))) continue;
-      dejaDits.push(principal.mots);
-      const autres = h.medias - 1;
+      if (dejaDits.some((dits) => mots.filter((m) => dits.includes(m)).length >= Math.max(2, Math.ceil(mots.length * 0.5)))) continue;
+      dejaDits.push(mots);
       const emoji = typeof section.emoji === "string" ? section.emoji.slice(0, 4) : "•";
-      lignes.push(`${emoji} ${couperTitre(principal.titre, 110)} · ${principal.source}${autres > 0 ? ` +${autres}` : ""}`);
+      const medias = info.sources.length > 1 ? `${info.sources.length} médias` : info.sources[0] || "";
+      lignes.push(`${lignes.length + 1}. ${emoji} ${couperTitre(info.titre, 100)}${medias ? ` (${medias})` : ""}`);
       pris += 1;
     }
   }
   return lignes.length ? lignes.join("\n") : null;
+}
+
+/** Titre de la notification : « TL;DR du jour · 4 infos ». */
+export function titreEssentiel(titre, texte) {
+  const nombre = String(texte ?? "").split("\n").filter(Boolean).length;
+  const base = String(titre || "L'essentiel du jour").replace(/\s*·\s*\d+\s+infos?$/, "");
+  return nombre ? `${base} · ${nombre} info${nombre > 1 ? "s" : ""}` : base;
 }
 
 /** Configuration de « L'essentiel du jour » déposée par l'appli (plan.essentiel), lue de façon défensive. */
@@ -616,7 +660,7 @@ export function messageMiseAJour(espace, version) {
   };
 }
 
-export async function passage({ compte, cles, sujet, maintenant = Date.now(), journal = console.log, actus = null }) {
+export async function passage({ compte, cles, sujet, maintenant = Date.now(), journal = console.log, actus = null, tldr: tldrDonne }) {
   const jeton = await jetonAcces(compte, maintenant);
   const projet = compte.project_id;
   const espaces = await lireRappels(jeton, projet);
@@ -628,8 +672,9 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
     return versions.get(site);
   };
   const iso = new Date(maintenant).toISOString();
-  // Actualités lues sur le disque seulement si un « essentiel du jour » est à envoyer.
+  // Actualités lues sur le disque (et TL;DR chargé) seulement si un « essentiel du jour » est à envoyer.
   let lecteur = actus;
+  let tldr = tldrDonne;
   const etatsEcrits = new Map();
   for (const [uid, espace] of espaces) {
     const etat = espace.etat ?? {};
@@ -665,9 +710,11 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
       // Icône de l'espace (Maison Alix) : un chemin du site seulement.
       const icone = typeof envoi.icone === "string" && /^\/icones\/[\w./-]+\.png$/.test(envoi.icone) ? envoi.icone : undefined;
       let corps = envoi.corps ?? "";
+      let titre = envoi.titre;
       if (envoi.modele === "essentiel") {
         lecteur ??= lecteurActus();
-        const texte = composerEssentiel(lireConfigEssentiel(espace.plan?.essentiel), maintenant, lecteur);
+        if (tldr === undefined) tldr = await chargerTldr();
+        const texte = composerEssentiel(lireConfigEssentiel(espace.plan?.essentiel), maintenant, lecteur, tldr);
         if (!texte) {
           // Rien à résumer (aucun titre du jour dans ces rubriques) : traité, rien n'est envoyé.
           envoyes[envoi.id] = iso;
@@ -675,8 +722,8 @@ export async function passage({ compte, cles, sujet, maintenant = Date.now(), jo
           continue;
         }
         corps = texte;
+        titre = titreEssentiel(envoi.titre, texte);
       }
-      let titre = envoi.titre;
       if (envoi.modele === "emplois") {
         // Jamais pour un espace invité ni un dossier d'essai : la recherche d'emploi est celle du propriétaire.
         const etatEmplois = espace.plan?.espace === "cockpit" && !espace.essai ? await lireEtatEmplois(jeton, projet, uid) : null;
