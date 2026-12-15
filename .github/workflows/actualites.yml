@@ -22,6 +22,8 @@ on:
       - sources.json
       - relais.mjs
       - rappels.mjs
+      - emplois.mjs
+      - emplois-sources.json
       - relance.sh
       - .github/workflows/actualites.yml
 
@@ -102,6 +104,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/actualites.yml/enable" >/dev/null || echo "Réactivation non confirmée (sans conséquence)."
+
+  emplois:
+    name: Offres d'emploi
+    # Mon futur job : ne cherche vraiment que toutes les 6 heures (ou à la
+    # demande de l'appli) ; sinon s'arrête en quelques secondes. Un souci ici
+    # n'empêche ni les actualités ni les rappels.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: emplois
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            emplois.mjs
+            emplois-sources.json
+            rappels.mjs
+            package.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Chercher les offres
+        continue-on-error: true
+        env:
+          RAPPELS_COMPTE: ${{ secrets.RAPPELS_COMPTE }}
+        run: node emplois.mjs
 
   suite:
     name: Relance dans 30 min
