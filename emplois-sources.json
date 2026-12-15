@@ -1,0 +1,1425 @@
+{
+ "version": 1,
+ "entreprises": [
+  {
+   "nom": "Apple",
+   "ats": "apple",
+   "grande": true
+  },
+  {
+   "nom": "Amazon",
+   "ats": "amazon",
+   "grande": true
+  },
+  {
+   "nom": "Google",
+   "ats": "google",
+   "grande": true
+  },
+  {
+   "nom": "Microsoft",
+   "ats": "eightfold",
+   "hote": "apply.careers.microsoft.com",
+   "domaine": "microsoft.com",
+   "grande": true
+  },
+  {
+   "nom": "Netflix",
+   "ats": "eightfold",
+   "hote": "explore.jobs.netflix.net",
+   "domaine": "netflix.com",
+   "grande": true
+  },
+  {
+   "nom": "Qualcomm",
+   "ats": "eightfold",
+   "hote": "qualcomm.eightfold.ai",
+   "domaine": "qualcomm.com",
+   "grande": true
+  },
+  {
+   "nom": "Salesforce",
+   "ats": "workday",
+   "hote": "salesforce.wd12.myworkdayjobs.com",
+   "tenant": "salesforce",
+   "site": "External_Career_Site",
+   "grande": true
+  },
+  {
+   "nom": "Adobe",
+   "ats": "workday",
+   "hote": "adobe.wd5.myworkdayjobs.com",
+   "tenant": "adobe",
+   "site": "external_experienced",
+   "grande": true
+  },
+  {
+   "nom": "Adobe (jeunes diplômés)",
+   "ats": "workday",
+   "hote": "adobe.wd5.myworkdayjobs.com",
+   "tenant": "adobe",
+   "site": "external_university",
+   "entreprise": "Adobe",
+   "grande": true
+  },
+  {
+   "nom": "NVIDIA",
+   "ats": "workday",
+   "hote": "nvidia.wd5.myworkdayjobs.com",
+   "tenant": "nvidia",
+   "site": "NVIDIAExternalCareerSite",
+   "grande": true
+  },
+  {
+   "nom": "Intel",
+   "ats": "workday",
+   "hote": "intel.wd1.myworkdayjobs.com",
+   "tenant": "intel",
+   "site": "External",
+   "grande": true
+  },
+  {
+   "nom": "Dell",
+   "ats": "workday",
+   "hote": "dell.wd1.myworkdayjobs.com",
+   "tenant": "dell",
+   "site": "External",
+   "grande": true
+  },
+  {
+   "nom": "HP",
+   "ats": "workday",
+   "hote": "hp.wd5.myworkdayjobs.com",
+   "tenant": "hp",
+   "site": "ExternalCareerSite",
+   "grande": true
+  },
+  {
+   "nom": "PayPal",
+   "ats": "workday",
+   "hote": "paypal.wd1.myworkdayjobs.com",
+   "tenant": "paypal",
+   "site": "jobs",
+   "grande": true
+  },
+  {
+   "nom": "Mastercard",
+   "ats": "workday",
+   "hote": "mastercard.wd1.myworkdayjobs.com",
+   "tenant": "mastercard",
+   "site": "CorporateCareers",
+   "grande": true
+  },
+  {
+   "nom": "Autodesk",
+   "ats": "workday",
+   "hote": "autodesk.wd1.myworkdayjobs.com",
+   "tenant": "autodesk",
+   "site": "Ext",
+   "grande": true
+  },
+  {
+   "nom": "Red Hat",
+   "ats": "workday",
+   "hote": "redhat.wd5.myworkdayjobs.com",
+   "tenant": "redhat",
+   "site": "jobs",
+   "grande": true
+  },
+  {
+   "nom": "Workday",
+   "ats": "workday",
+   "hote": "workday.wd5.myworkdayjobs.com",
+   "tenant": "workday",
+   "site": "Workday",
+   "grande": true
+  },
+  {
+   "nom": "Disney",
+   "ats": "workday",
+   "hote": "disney.wd5.myworkdayjobs.com",
+   "tenant": "disney",
+   "site": "disneycareer",
+   "grande": true
+  },
+  {
+   "nom": "Cisco",
+   "ats": "workday",
+   "hote": "cisco.wd5.myworkdayjobs.com",
+   "tenant": "cisco",
+   "site": "Cisco_Careers",
+   "grande": true
+  },
+  {
+   "nom": "Samsung",
+   "ats": "workday",
+   "hote": "sec.wd3.myworkdayjobs.com",
+   "tenant": "sec",
+   "site": "Samsung_Careers",
+   "grande": true
+  },
+  {
+   "nom": "Electronic Arts",
+   "ats": "workday",
+   "hote": "ea.wd1.myworkdayjobs.com",
+   "tenant": "ea",
+   "site": "EA_External",
+   "grande": true
+  },
+  {
+   "nom": "Zillow",
+   "ats": "workday",
+   "hote": "zillow.wd5.myworkdayjobs.com",
+   "tenant": "zillow",
+   "site": "Zillow_Group_External"
+  },
+  {
+   "nom": "The Muse (offres de nombreuses entreprises)",
+   "ats": "muse"
+  },
+  {
+   "nom": "Stripe",
+   "slugs": [
+    "stripe"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Airbnb",
+   "slugs": [
+    "airbnb"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Datadog",
+   "slugs": [
+    "datadog"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Figma",
+   "slugs": [
+    "figma"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Discord",
+   "slugs": [
+    "discord"
+   ]
+  },
+  {
+   "nom": "Dropbox",
+   "slugs": [
+    "dropbox"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Pinterest",
+   "slugs": [
+    "pinterest"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Reddit",
+   "slugs": [
+    "reddit"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Lyft",
+   "slugs": [
+    "lyft"
+   ]
+  },
+  {
+   "nom": "Coinbase",
+   "slugs": [
+    "coinbase"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Cloudflare",
+   "slugs": [
+    "cloudflare"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "MongoDB",
+   "slugs": [
+    "mongodb"
+   ]
+  },
+  {
+   "nom": "GitLab",
+   "slugs": [
+    "gitlab"
+   ]
+  },
+  {
+   "nom": "Squarespace",
+   "slugs": [
+    "squarespace"
+   ]
+  },
+  {
+   "nom": "Duolingo",
+   "slugs": [
+    "duolingo"
+   ]
+  },
+  {
+   "nom": "Robinhood",
+   "slugs": [
+    "robinhood"
+   ]
+  },
+  {
+   "nom": "Instacart",
+   "slugs": [
+    "instacart"
+   ]
+  },
+  {
+   "nom": "Asana",
+   "slugs": [
+    "asana"
+   ]
+  },
+  {
+   "nom": "Airtable",
+   "slugs": [
+    "airtable"
+   ]
+  },
+  {
+   "nom": "Twilio",
+   "slugs": [
+    "twilio"
+   ]
+  },
+  {
+   "nom": "Okta",
+   "slugs": [
+    "okta"
+   ]
+  },
+  {
+   "nom": "Zscaler",
+   "slugs": [
+    "zscaler"
+   ]
+  },
+  {
+   "nom": "Databricks",
+   "slugs": [
+    "databricks"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Snowflake",
+   "slugs": [
+    "snowflake",
+    "snowflakecomputing"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Elastic",
+   "slugs": [
+    "elastic"
+   ]
+  },
+  {
+   "nom": "HubSpot",
+   "slugs": [
+    "hubspot",
+    "hubspotjobs"
+   ]
+  },
+  {
+   "nom": "Spotify",
+   "slugs": [
+    "spotify"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Canva",
+   "slugs": [
+    "canva"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Notion",
+   "slugs": [
+    "notion"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "OpenAI",
+   "slugs": [
+    "openai"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Anthropic",
+   "slugs": [
+    "anthropic"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Mistral AI",
+   "slugs": [
+    "mistral",
+    "mistralai"
+   ]
+  },
+  {
+   "nom": "Google DeepMind",
+   "slugs": [
+    "deepmind"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Scale AI",
+   "slugs": [
+    "scaleai"
+   ]
+  },
+  {
+   "nom": "Palantir",
+   "slugs": [
+    "palantir"
+   ]
+  },
+  {
+   "nom": "Plaid",
+   "slugs": [
+    "plaid"
+   ]
+  },
+  {
+   "nom": "Revolut",
+   "slugs": [
+    "revolut"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Monzo",
+   "slugs": [
+    "monzo"
+   ]
+  },
+  {
+   "nom": "Wise",
+   "slugs": [
+    "wise",
+    "transferwise"
+   ]
+  },
+  {
+   "nom": "Deliveroo",
+   "slugs": [
+    "deliveroo"
+   ]
+  },
+  {
+   "nom": "Skyscanner",
+   "slugs": [
+    "skyscanner"
+   ]
+  },
+  {
+   "nom": "Zendesk",
+   "slugs": [
+    "zendesk"
+   ]
+  },
+  {
+   "nom": "Intercom",
+   "slugs": [
+    "intercom"
+   ]
+  },
+  {
+   "nom": "Miro",
+   "slugs": [
+    "miro",
+    "realtimeboardglobal"
+   ]
+  },
+  {
+   "nom": "Personio",
+   "slugs": [
+    "personio"
+   ]
+  },
+  {
+   "nom": "N26",
+   "slugs": [
+    "n26"
+   ]
+  },
+  {
+   "nom": "Celonis",
+   "slugs": [
+    "celonis"
+   ]
+  },
+  {
+   "nom": "Contentful",
+   "slugs": [
+    "contentful"
+   ]
+  },
+  {
+   "nom": "Typeform",
+   "slugs": [
+    "typeform"
+   ]
+  },
+  {
+   "nom": "Gong",
+   "slugs": [
+    "gong",
+    "gongio"
+   ]
+  },
+  {
+   "nom": "Amplitude",
+   "slugs": [
+    "amplitude"
+   ]
+  },
+  {
+   "nom": "Mixpanel",
+   "slugs": [
+    "mixpanel"
+   ]
+  },
+  {
+   "nom": "Braze",
+   "slugs": [
+    "braze"
+   ]
+  },
+  {
+   "nom": "Toast",
+   "slugs": [
+    "toast",
+    "toasttab"
+   ]
+  },
+  {
+   "nom": "Rippling",
+   "slugs": [
+    "rippling"
+   ]
+  },
+  {
+   "nom": "Ramp",
+   "slugs": [
+    "ramp"
+   ]
+  },
+  {
+   "nom": "Brex",
+   "slugs": [
+    "brex"
+   ]
+  },
+  {
+   "nom": "Vercel",
+   "slugs": [
+    "vercel"
+   ]
+  },
+  {
+   "nom": "Linear",
+   "slugs": [
+    "linear"
+   ]
+  },
+  {
+   "nom": "Unity",
+   "slugs": [
+    "unity",
+    "unity3d"
+   ]
+  },
+  {
+   "nom": "Epic Games",
+   "slugs": [
+    "epicgames"
+   ]
+  },
+  {
+   "nom": "Samsara",
+   "slugs": [
+    "samsara"
+   ]
+  },
+  {
+   "nom": "Affirm",
+   "slugs": [
+    "affirm"
+   ]
+  },
+  {
+   "nom": "Chime",
+   "slugs": [
+    "chime"
+   ]
+  },
+  {
+   "nom": "SoFi",
+   "slugs": [
+    "sofi"
+   ]
+  },
+  {
+   "nom": "Gusto",
+   "slugs": [
+    "gusto"
+   ]
+  },
+  {
+   "nom": "Grammarly",
+   "slugs": [
+    "grammarly"
+   ]
+  },
+  {
+   "nom": "Headspace",
+   "slugs": [
+    "headspace"
+   ]
+  },
+  {
+   "nom": "Peloton",
+   "slugs": [
+    "peloton"
+   ]
+  },
+  {
+   "nom": "Sonos",
+   "slugs": [
+    "sonos"
+   ]
+  },
+  {
+   "nom": "Eventbrite",
+   "slugs": [
+    "eventbrite"
+   ]
+  },
+  {
+   "nom": "Roku",
+   "slugs": [
+    "roku"
+   ]
+  },
+  {
+   "nom": "Etsy",
+   "slugs": [
+    "etsy"
+   ]
+  },
+  {
+   "nom": "Shopify",
+   "slugs": [
+    "shopify"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Klarna",
+   "slugs": [
+    "klarna"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Checkout.com",
+   "slugs": [
+    "checkoutcom",
+    "checkout"
+   ]
+  },
+  {
+   "nom": "Adyen",
+   "slugs": [
+    "adyen"
+   ]
+  },
+  {
+   "nom": "Snyk",
+   "slugs": [
+    "snyk"
+   ]
+  },
+  {
+   "nom": "HashiCorp",
+   "slugs": [
+    "hashicorp"
+   ]
+  },
+  {
+   "nom": "Confluent",
+   "slugs": [
+    "confluent"
+   ]
+  },
+  {
+   "nom": "PagerDuty",
+   "slugs": [
+    "pagerduty"
+   ]
+  },
+  {
+   "nom": "Atlassian",
+   "slugs": [
+    "atlassian"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Box",
+   "slugs": [
+    "boxinc",
+    "box"
+   ]
+  },
+  {
+   "nom": "DocuSign",
+   "slugs": [
+    "docusign"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Zoom",
+   "slugs": [
+    "zoom",
+    "zoomvideo"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "SpaceX",
+   "slugs": [
+    "spacex"
+   ]
+  },
+  {
+   "nom": "Visa",
+   "slugs": [
+    "visa"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "ServiceNow",
+   "slugs": [
+    "servicenow"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Delivery Hero",
+   "slugs": [
+    "deliveryhero"
+   ]
+  },
+  {
+   "nom": "Bolt",
+   "slugs": [
+    "bolt"
+   ]
+  },
+  {
+   "nom": "Bumble",
+   "slugs": [
+    "bumble"
+   ]
+  },
+  {
+   "nom": "Depop",
+   "slugs": [
+    "depop"
+   ]
+  },
+  {
+   "nom": "Trainline",
+   "slugs": [
+    "trainline"
+   ]
+  },
+  {
+   "nom": "Starling Bank",
+   "slugs": [
+    "starlingbank"
+   ]
+  },
+  {
+   "nom": "GoCardless",
+   "slugs": [
+    "gocardless"
+   ]
+  },
+  {
+   "nom": "Thought Machine",
+   "slugs": [
+    "thoughtmachine"
+   ]
+  },
+  {
+   "nom": "Cleo",
+   "slugs": [
+    "cleo",
+    "cleoai"
+   ]
+  },
+  {
+   "nom": "Synthesia",
+   "slugs": [
+    "synthesia"
+   ]
+  },
+  {
+   "nom": "ElevenLabs",
+   "slugs": [
+    "elevenlabs"
+   ]
+  },
+  {
+   "nom": "Wayve",
+   "slugs": [
+    "wayve"
+   ]
+  },
+  {
+   "nom": "Hugging Face",
+   "slugs": [
+    "huggingface"
+   ]
+  },
+  {
+   "nom": "Perplexity",
+   "slugs": [
+    "perplexity",
+    "perplexityai"
+   ]
+  },
+  {
+   "nom": "Cohere",
+   "slugs": [
+    "cohere"
+   ]
+  },
+  {
+   "nom": "Runway",
+   "slugs": [
+    "runwayml",
+    "runway"
+   ]
+  },
+  {
+   "nom": "Midjourney",
+   "slugs": [
+    "midjourney"
+   ]
+  },
+  {
+   "nom": "Dataiku",
+   "slugs": [
+    "dataiku"
+   ]
+  },
+  {
+   "nom": "Algolia",
+   "slugs": [
+    "algolia"
+   ]
+  },
+  {
+   "nom": "Criteo",
+   "slugs": [
+    "criteo"
+   ]
+  },
+  {
+   "nom": "Deezer",
+   "slugs": [
+    "deezer"
+   ]
+  },
+  {
+   "nom": "BlaBlaCar",
+   "slugs": [
+    "blablacar"
+   ]
+  },
+  {
+   "nom": "Back Market",
+   "slugs": [
+    "backmarket",
+    "back-market"
+   ]
+  },
+  {
+   "nom": "Qonto",
+   "slugs": [
+    "qonto"
+   ]
+  },
+  {
+   "nom": "Alan",
+   "slugs": [
+    "alan"
+   ]
+  },
+  {
+   "nom": "Swile",
+   "slugs": [
+    "swile"
+   ]
+  },
+  {
+   "nom": "Ledger",
+   "slugs": [
+    "ledger"
+   ]
+  },
+  {
+   "nom": "Sorare",
+   "slugs": [
+    "sorare"
+   ]
+  },
+  {
+   "nom": "Mirakl",
+   "slugs": [
+    "mirakl"
+   ]
+  },
+  {
+   "nom": "PayFit",
+   "slugs": [
+    "payfit"
+   ]
+  },
+  {
+   "nom": "Spendesk",
+   "slugs": [
+    "spendesk"
+   ]
+  },
+  {
+   "nom": "Pigment",
+   "slugs": [
+    "pigment",
+    "gopigment"
+   ]
+  },
+  {
+   "nom": "Vinted",
+   "slugs": [
+    "vinted"
+   ]
+  },
+  {
+   "nom": "Ankorstore",
+   "slugs": [
+    "ankorstore"
+   ]
+  },
+  {
+   "nom": "ManoMano",
+   "slugs": [
+    "manomano"
+   ]
+  },
+  {
+   "nom": "Doctolib",
+   "slugs": [
+    "doctolib"
+   ]
+  },
+  {
+   "nom": "Contentsquare",
+   "slugs": [
+    "contentsquare"
+   ]
+  },
+  {
+   "nom": "Pennylane",
+   "slugs": [
+    "pennylane"
+   ]
+  },
+  {
+   "nom": "Malt",
+   "slugs": [
+    "malt"
+   ]
+  },
+  {
+   "nom": "Aircall",
+   "slugs": [
+    "aircall"
+   ]
+  },
+  {
+   "nom": "Agicap",
+   "slugs": [
+    "agicap"
+   ]
+  },
+  {
+   "nom": "Ornikar",
+   "slugs": [
+    "ornikar"
+   ]
+  },
+  {
+   "nom": "Voodoo",
+   "slugs": [
+    "voodoo"
+   ]
+  },
+  {
+   "nom": "Ubisoft",
+   "slugs": [
+    "ubisoft",
+    "ubisoft2"
+   ]
+  },
+  {
+   "nom": "Withings",
+   "slugs": [
+    "withings"
+   ]
+  },
+  {
+   "nom": "Dashlane",
+   "slugs": [
+    "dashlane"
+   ]
+  },
+  {
+   "nom": "Photoroom",
+   "slugs": [
+    "photoroom"
+   ]
+  },
+  {
+   "nom": "Brevo",
+   "slugs": [
+    "brevo",
+    "sendinblue"
+   ]
+  },
+  {
+   "nom": "Didomi",
+   "slugs": [
+    "didomi"
+   ]
+  },
+  {
+   "nom": "Livestorm",
+   "slugs": [
+    "livestorm"
+   ]
+  },
+  {
+   "nom": "Yousign",
+   "slugs": [
+    "yousign"
+   ]
+  },
+  {
+   "nom": "Lydia",
+   "slugs": [
+    "lydia",
+    "sumeria"
+   ]
+  },
+  {
+   "nom": "Believe",
+   "slugs": [
+    "believe"
+   ]
+  },
+  {
+   "nom": "Botify",
+   "slugs": [
+    "botify"
+   ]
+  },
+  {
+   "nom": "Ivalua",
+   "slugs": [
+    "ivalua"
+   ]
+  },
+  {
+   "nom": "Exotec",
+   "slugs": [
+    "exotec"
+   ]
+  },
+  {
+   "nom": "Owkin",
+   "slugs": [
+    "owkin"
+   ]
+  },
+  {
+   "nom": "Shift Technology",
+   "slugs": [
+    "shifttechnology",
+    "shift-technology"
+   ]
+  },
+  {
+   "nom": "Sweep",
+   "slugs": [
+    "sweep"
+   ]
+  },
+  {
+   "nom": "Partoo",
+   "slugs": [
+    "partoo"
+   ]
+  },
+  {
+   "nom": "Vestiaire Collective",
+   "slugs": [
+    "vestiairecollective",
+    "vestiaire-collective"
+   ]
+  },
+  {
+   "nom": "Zalando",
+   "slugs": [
+    "zalando"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Babbel",
+   "slugs": [
+    "babbel"
+   ]
+  },
+  {
+   "nom": "GetYourGuide",
+   "slugs": [
+    "getyourguide"
+   ]
+  },
+  {
+   "nom": "Trade Republic",
+   "slugs": [
+    "traderepublic"
+   ]
+  },
+  {
+   "nom": "Booking.com",
+   "slugs": [
+    "bookingcom"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Expedia",
+   "slugs": [
+    "expedia"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Uber",
+   "slugs": [
+    "uber"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Square (Block)",
+   "slugs": [
+    "block",
+    "square"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Cash App",
+   "slugs": [
+    "cashapp"
+   ]
+  },
+  {
+   "nom": "Twitch",
+   "slugs": [
+    "twitch"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Riot Games",
+   "slugs": [
+    "riotgames"
+   ]
+  },
+  {
+   "nom": "Snap",
+   "slugs": [
+    "snap",
+    "snapchat"
+   ],
+   "grande": true
+  },
+  {
+   "nom": "Yahoo",
+   "slugs": [
+    "yahoo"
+   ]
+  },
+  {
+   "nom": "Bose",
+   "slugs": [
+    "bose"
+   ]
+  },
+  {
+   "nom": "Logitech",
+   "slugs": [
+    "logitech"
+   ]
+  },
+  {
+   "nom": "GoPro",
+   "slugs": [
+    "gopro"
+   ]
+  },
+  {
+   "nom": "Nothing",
+   "slugs": [
+    "nothing",
+    "nothingtechnology"
+   ]
+  },
+  {
+   "nom": "Garmin",
+   "slugs": [
+    "garmin"
+   ]
+  },
+  {
+   "nom": "Fitbit",
+   "slugs": [
+    "fitbit"
+   ]
+  },
+  {
+   "nom": "Beats",
+   "slugs": [
+    "beats"
+   ]
+  },
+  {
+   "nom": "Sonder",
+   "slugs": [
+    "sonder"
+   ]
+  },
+  {
+   "nom": "Calm",
+   "slugs": [
+    "calm"
+   ]
+  },
+  {
+   "nom": "Strava",
+   "slugs": [
+    "strava"
+   ]
+  },
+  {
+   "nom": "Patreon",
+   "slugs": [
+    "patreon"
+   ]
+  },
+  {
+   "nom": "Webflow",
+   "slugs": [
+    "webflow"
+   ]
+  },
+  {
+   "nom": "Framer",
+   "slugs": [
+    "framer"
+   ]
+  },
+  {
+   "nom": "Loom",
+   "slugs": [
+    "loom"
+   ]
+  },
+  {
+   "nom": "Calendly",
+   "slugs": [
+    "calendly"
+   ]
+  },
+  {
+   "nom": "Hopper",
+   "slugs": [
+    "hopper"
+   ]
+  },
+  {
+   "nom": "Faire",
+   "slugs": [
+    "faire"
+   ]
+  },
+  {
+   "nom": "Whatnot",
+   "slugs": [
+    "whatnot"
+   ]
+  },
+  {
+   "nom": "StockX",
+   "slugs": [
+    "stockx"
+   ]
+  },
+  {
+   "nom": "Klaviyo",
+   "slugs": [
+    "klaviyo"
+   ]
+  },
+  {
+   "nom": "Attentive",
+   "slugs": [
+    "attentive"
+   ]
+  },
+  {
+   "nom": "Sprout Social",
+   "slugs": [
+    "sproutsocial"
+   ]
+  },
+  {
+   "nom": "Hootsuite",
+   "slugs": [
+    "hootsuite"
+   ]
+  },
+  {
+   "nom": "Semrush",
+   "slugs": [
+    "semrush"
+   ]
+  },
+  {
+   "nom": "Similarweb",
+   "slugs": [
+    "similarweb"
+   ]
+  },
+  {
+   "nom": "Taboola",
+   "slugs": [
+    "taboola"
+   ]
+  },
+  {
+   "nom": "Outbrain",
+   "slugs": [
+    "outbrain"
+   ]
+  },
+  {
+   "nom": "The Trade Desk",
+   "slugs": [
+    "thetradedesk"
+   ]
+  },
+  {
+   "nom": "AppLovin",
+   "slugs": [
+    "applovin"
+   ]
+  },
+  {
+   "nom": "Moloco",
+   "slugs": [
+    "moloco"
+   ]
+  },
+  {
+   "nom": "Unity Ads",
+   "slugs": [
+    "unityads"
+   ]
+  },
+  {
+   "nom": "Niantic",
+   "slugs": [
+    "niantic"
+   ]
+  },
+  {
+   "nom": "King",
+   "slugs": [
+    "king"
+   ]
+  },
+  {
+   "nom": "Supercell",
+   "slugs": [
+    "supercell"
+   ]
+  },
+  {
+   "nom": "Rovio",
+   "slugs": [
+    "rovio"
+   ]
+  },
+  {
+   "nom": "Mojang",
+   "slugs": [
+    "mojang"
+   ]
+  }
+ ]
+}
