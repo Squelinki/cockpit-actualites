@@ -111,8 +111,8 @@ jobs:
     # demande de l'appli) ; sinon s'arrête en quelques secondes. Un souci ici
     # n'empêche ni les actualités ni les rappels.
     runs-on: ubuntu-latest
-    # n°43 : 30 minutes (25 avant) ; la recherche elle-même s'arrête à 18.
-    timeout-minutes: 30
+    # n°44 : 40 minutes (30 avant) ; la recherche elle-même s'arrête à 24.
+    timeout-minutes: 40
     concurrency:
       group: emplois
       cancel-in-progress: false
