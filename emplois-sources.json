@@ -17,11 +17,6 @@
    "grande": true
   },
   {
-   "nom": "Meta",
-   "ats": "meta",
-   "grande": true
-  },
-  {
    "nom": "TikTok",
    "ats": "tiktok",
    "grande": true
@@ -79,15 +74,6 @@
    "hote": "adobe.wd5.myworkdayjobs.com",
    "tenant": "adobe",
    "site": "external_experienced",
-   "grande": true
-  },
-  {
-   "nom": "Adobe (jeunes diplômés)",
-   "ats": "workday",
-   "hote": "adobe.wd5.myworkdayjobs.com",
-   "tenant": "adobe",
-   "site": "external_university",
-   "entreprise": "Adobe",
    "grande": true
   },
   {
@@ -188,10 +174,9 @@
   },
   {
    "nom": "Electronic Arts",
-   "ats": "workday",
-   "hote": "ea.wd1.myworkdayjobs.com",
-   "tenant": "ea",
-   "site": "EA_External",
+   "ats": "avature",
+   "hote": "jobs.ea.com",
+   "chemin": "en_US/careers/SearchJobs",
    "grande": true
   },
   {
@@ -376,9 +361,8 @@
   },
   {
    "nom": "Spotify",
-   "slugs": [
-    "spotify"
-   ],
+   "ats": "lever",
+   "slug": "spotify",
    "grande": true
   },
   {
@@ -415,13 +399,6 @@
    "slug": "mistral.ai"
   },
   {
-   "nom": "Google DeepMind",
-   "slugs": [
-    "deepmind"
-   ],
-   "grande": true
-  },
-  {
    "nom": "Scale AI",
    "slugs": [
     "scaleai"
@@ -438,13 +415,6 @@
    "slugs": [
     "plaid"
    ]
-  },
-  {
-   "nom": "Revolut",
-   "slugs": [
-    "revolut"
-   ],
-   "grande": true
   },
   {
    "nom": "Monzo",
@@ -668,20 +638,6 @@
    ]
   },
   {
-   "nom": "Shopify",
-   "slugs": [
-    "shopify"
-   ],
-   "grande": true
-  },
-  {
-   "nom": "Klarna",
-   "slugs": [
-    "klarna"
-   ],
-   "grande": true
-  },
-  {
    "nom": "Checkout.com",
    "ats": "ashby",
    "slug": "checkout.com"
@@ -718,9 +674,7 @@
   },
   {
    "nom": "Atlassian",
-   "slugs": [
-    "atlassian"
-   ],
+   "ats": "atlassian",
    "grande": true
   },
   {
@@ -732,17 +686,17 @@
   },
   {
    "nom": "DocuSign",
-   "slugs": [
-    "docusign"
-   ],
+   "ats": "jibe",
+   "hote": "careers.docusign.com",
+   "chemin": "careers-home",
    "grande": true
   },
   {
    "nom": "Zoom",
-   "slugs": [
-    "zoom",
-    "zoomvideo"
-   ],
+   "ats": "workday",
+   "hote": "zoom.wd5.myworkdayjobs.com",
+   "tenant": "zoom",
+   "site": "Zoom",
    "grande": true
   },
   {
@@ -753,16 +707,16 @@
   },
   {
    "nom": "Visa",
-   "slugs": [
-    "visa"
-   ],
+   "ats": "workday",
+   "hote": "visa.wd5.myworkdayjobs.com",
+   "tenant": "visa",
+   "site": "Visa",
    "grande": true
   },
   {
    "nom": "ServiceNow",
-   "slugs": [
-    "servicenow"
-   ],
+   "ats": "smartrecruiters",
+   "slug": "ServiceNow",
    "grande": true
   },
   {
@@ -1137,9 +1091,10 @@
   },
   {
    "nom": "Zalando",
-   "slugs": [
-    "zalando"
-   ],
+   "ats": "workday",
+   "hote": "zalando.wd3.myworkdayjobs.com",
+   "tenant": "zalando",
+   "site": "ZalandoSiteWD",
    "grande": true
   },
   {
@@ -1168,18 +1123,25 @@
    "grande": true
   },
   {
+   "nom": "Uber",
+   "ats": "oracle",
+   "hote": "iaziqy.fa.ocs.oraclecloud.com",
+   "chemin": "UberCareers",
+   "lien": "https://jobs.uber.com/en/jobs/{id}/",
+   "grande": true
+  },
+  {
    "nom": "Expedia",
-   "slugs": [
-    "expedia"
-   ],
+   "ats": "workday",
+   "hote": "expedia.wd108.myworkdayjobs.com",
+   "tenant": "expedia",
+   "site": "search",
    "grande": true
   },
   {
    "nom": "Square (Block)",
-   "slugs": [
-    "block",
-    "square"
-   ],
+   "ats": "greenhouse",
+   "slug": "block",
    "grande": true
   },
   {
@@ -1197,10 +1159,10 @@
   },
   {
    "nom": "Snap",
-   "slugs": [
-    "snap",
-    "snapchat"
-   ],
+   "ats": "workday",
+   "hote": "snapchat.wd1.myworkdayjobs.com",
+   "tenant": "snapchat",
+   "site": "snap",
    "grande": true
   },
   {
