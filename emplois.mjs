@@ -29,6 +29,12 @@
 // « verify that you're not a robot »…) n'est jamais contournée : la source
 // est signalée « bloque les robots » (voir pageAntiRobot). ServiceNow (tout
 // son site) n'est donc plus lue, et IBM ne passe plus par careers.ibm.com.
+// n°47 : IBM — « match_all » refusé (HTTP 400) : toutes les offres = « bool »
+// vide ; chaque manière d'interroger qui échoue passe à la suivante et l'essai
+// dit ce qu'IBM a répondu à chacune. File Eightfold dans l'ordre de la plus
+// ancienne lecture (Autodesk n'est plus toujours remise). Pages de liste :
+// lieu écrit sans classe ni étiquette (carte de l'offre, Shopify) et titre
+// tel qu'écrit dans le lien plutôt que tiré de l'adresse.
 //
 // « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des grandes
 // entreprises, pour le seul mot « marketing », sans rien écrire (titre et lieu
@@ -135,7 +141,7 @@ const PAYS_NOMS = {
   FR: ["france", "paris", "lyon", "marseille", "toulouse", "bordeaux", "lille", "nantes", "nice", "sophia antipolis", "montpellier", "rennes", "strasbourg", "grenoble", "issy-les-moulineaux", "issy les moulineaux", "neuilly", "boulogne-billancourt", "la défense", "la defense", "levallois", "ile-de-france", "île-de-france"],
   GB: ["united kingdom", "uk", "u.k.", "england", "scotland", "wales", "great britain", "royaume-uni", "london", "londres", "manchester", "edinburgh", "glasgow", "cambridge, uk", "oxford", "bristol", "birmingham", "leeds", "belfast", "reading, uk", "slough"],
   IE: ["ireland", "irlande", "dublin", "cork", "galway"],
-  US: ["united states", "usa", "u.s.", "us", "états-unis", "etats-unis", "new york", "nyc", "san francisco", "seattle", "cupertino", "sunnyvale", "mountain view", "palo alto", "menlo park", "san jose", "los angeles", "culver city", "santa monica", "austin", "boston", "chicago", "denver", "atlanta", "miami", "dallas", "houston", "washington, dc", "washington dc", "redmond", "bellevue", "portland", "san diego", "nashville", "raleigh", "salt lake city", "pittsburgh", "philadelphia", "phoenix", "minneapolis", "detroit", "irvine", "oakland", "brooklyn", "remote - us", "remote, us", "us remote", "remote us"],
+  US: ["united states", "usa", "u.s.", "us", "états-unis", "etats-unis", "new york", "nyc", "san francisco", "seattle", "cupertino", "sunnyvale", "mountain view", "palo alto", "menlo park", "san jose", "los angeles", "culver city", "santa monica", "austin", "boston", "chicago", "denver", "atlanta", "miami", "dallas", "houston", "washington, dc", "washington dc", "redmond", "bellevue", "portland", "san diego", "nashville", "raleigh", "salt lake city", "pittsburgh", "philadelphia", "phoenix", "minneapolis", "detroit", "irvine", "oakland", "brooklyn", "burbank", "glendale", "anaheim", "orlando", "lake buena vista", "kissimmee", "hollywood", "beverly hills", "playa vista", "redwood city", "santa clara", "san mateo", "san bruno", "los gatos", "jersey city", "hoboken", "arlington", "reston", "herndon", "charlotte", "scottsdale", "boulder", "columbus", "indianapolis", "remote - us", "remote, us", "us remote", "remote us"],
   CA: ["canada", "toronto", "vancouver", "montreal", "montréal", "ottawa", "calgary", "waterloo"],
   CH: ["switzerland", "suisse", "zurich", "zürich", "geneva", "genève", "geneve", "lausanne", "basel", "bern"],
   NL: ["netherlands", "pays-bas", "amsterdam", "rotterdam", "utrecht", "the hague", "eindhoven"],
@@ -786,6 +792,11 @@ const TEXTE_DE_BOUTON = /^(apply( now)?|postuler|learn more|en savoir plus|read 
 /** Lieu écrit près d'un lien d'offre (classe « …location… », ou étiquette « Location : »). */
 export function lieuDansHtml(segment) {
   const s = String(segment ?? "");
+  // n°47 : d'abord le texte de l'élément lui-même (jusqu'à sa balise fermante) : « <span class="location">London</span><span>Full-time</span> » = « London ».
+  const element = s.match(/<([a-z][\w-]*)\b[^>]*\bclass\s*=\s*["'][^"']*\blocations?\b[^"']*["'][^>]*>([\s\S]{0,400}?)<\/\1\s*>/i);
+  const dansElement = element ? texteBrut(element[2], 300).split("·").map((x) => x.trim()).filter(Boolean)[0] ?? "" : "";
+  const nettoye = dansElement.replace(/^(locations?|lieu)\s*:?\s*/i, "").trim();
+  if (nettoye) return couper(nettoye, 120);
   const parClasse = s.match(/class\s*=\s*["'][^"']*\blocations?\b[^"']*["'][^>]*>([\s\S]{0,400})/i);
   if (parClasse) {
     const premier = texteBrut(parClasse[1], 300)
@@ -797,6 +808,69 @@ export function lieuDansHtml(segment) {
   }
   const parEtiquette = texteBrut(s, 600).match(/\b(?:Locations?|Work Location|Lieu)\s*[:·]?\s*·?\s*([^·|]{2,100})/i);
   return parEtiquette ? couper(parEtiquette[1].trim(), 120) : "";
+}
+
+/**
+ * n°47 : un bloc de texte court qui ressemble à un lieu (« London », « China »,
+ * « Remote - United Kingdom, Ireland ») : pays reconnu ou télétravail, sans
+ * phrase. « us » en minuscules (« Join us ») n'est pas un pays.
+ */
+export function ressembleAUnLieu(bloc) {
+  const b = String(bloc ?? "").trim();
+  if (b.length < 2 || b.length > 80 || b.split(/\s+/).length > 8) return false;
+  if (/[.!?…:]$|[.!?]\s/.test(b) || /\b(us|we|our|you|your)\b/.test(b)) return false;
+  return /^(remote|télétravail|teletravail|anywhere)\b/i.test(b) || paysDuLieu(b) !== "";
+}
+
+/**
+ * n°47 : lieu écrit sans classe ni étiquette (Shopify : carte « titre ·
+ * description · Remote - Americas ») : le dernier bloc de la carte qui
+ * ressemble à un lieu (après le titre), sinon l'un des trois premiers blocs
+ * écrits juste après le lien.
+ */
+function lieuSansEtiquette(interieur, suite) {
+  const blocs = (html) => texteBrut(html, 1500).split("·").map((x) => x.trim()).filter(Boolean);
+  const dedans = blocs(interieur).slice(1).reverse().find(ressembleAUnLieu);
+  if (dedans) return couper(dedans, 120);
+  const apres = blocs(suite).slice(0, 3).find(ressembleAUnLieu);
+  return apres ? couper(apres, 120) : "";
+}
+
+/** Lieu d'une offre près de son lien : classe ou étiquette (dans la carte, puis après), sinon (n°47) sans étiquette. */
+function lieuPresDuLien(interieur, suite) {
+  return lieuDansHtml(interieur) || lieuDansHtml(suite) || lieuSansEtiquette(interieur, suite);
+}
+
+const lettresDe = (s) =>
+  String(s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+/**
+ * n°47 : titre tel qu'écrit dans la page (« Data Science Manager - Marketing
+ * Foundations ») quand le texte du lien commence par les mêmes lettres que le
+ * titre tiré de l'adresse (« Data Science Manager Marketing Foundations ») ;
+ * sinon le titre tiré de l'adresse.
+ */
+export function titreFidele(texte, titreAdresse) {
+  const cible = lettresDe(titreAdresse);
+  const t = String(texte ?? "");
+  if (!cible || !t) return titreAdresse || t;
+  let vu = "";
+  for (let i = 0; i < t.length; i += 1) {
+    vu += lettresDe(t[i]);
+    if (vu.length < cible.length) continue;
+    if (vu !== cible) return titreAdresse;
+    let fin = i + 1;
+    while (fin < t.length && /[)\]»”"'’]/.test(t[fin])) fin += 1;
+    const ecrit = t.slice(0, fin).trim();
+    // Texte du lien = l'adresse elle-même (« brand-manager ») : le titre tiré de l'adresse est plus lisible.
+    if (!/\s/.test(ecrit) && /\s/.test(titreAdresse)) return titreAdresse;
+    return couper(ecrit, 160);
+  }
+  return titreAdresse;
 }
 
 /**
@@ -825,7 +899,7 @@ export function liensDeLaPage(html, motif, base) {
     if (!r) continue;
     // Lien qui couvre toute la carte de l'offre (Deel, Shopify) : le titre en est le premier bloc.
     const premier = texteBrut(m[2], 300).split("·").map((x) => x.trim()).filter(Boolean)[0] ?? "";
-    ancres.push({ url, groupes: r.groups ?? {}, texte: couper(premier, 160), fin: m.index + m[0].length, debut: m.index });
+    ancres.push({ url, groupes: r.groups ?? {}, texte: couper(premier, 160), interieur: m[2], fin: m.index + m[0].length, debut: m.index });
   }
   const parId = new Map();
   ancres.forEach((a, k) => {
@@ -835,10 +909,10 @@ export function liensDeLaPage(html, motif, base) {
     const deja = parId.get(id);
     if (deja) {
       if (!deja.texte && texte) deja.texte = texte;
-      if (!deja.lieu) deja.lieu = lieuDansHtml(suite);
+      if (!deja.lieu) deja.lieu = lieuPresDuLien(a.interieur, suite);
       return;
     }
-    parId.set(id, { id, url: a.url, groupes: a.groupes, texte, lieu: lieuDansHtml(suite) });
+    parId.set(id, { id, url: a.url, groupes: a.groupes, texte, lieu: lieuPresDuLien(a.interieur, suite) });
   });
   return [...parId.values()];
 }
@@ -960,19 +1034,66 @@ export function depuisJsonLd(jp) {
 }
 
 /**
- * Recherche d'IBM (www-api.ibm.com), offres par identifiant. `mode` (n°46) :
+ * Recherche d'IBM (www-api.ibm.com, celle de sa page ibm.com/careers/search),
+ * offres par identifiant. Trois manières de la questionner (`mode`) :
  * « champs » (par mot, dans le titre et la description), « libre » (par mot,
  * partout), « tout » (toutes les offres, sans mot : le tri se fait ici).
- * Rend aussi la dernière réponse, pour dire ce qu'IBM répond quand rien ne vient.
+ * n°47 : « tout » = requête « bool » vide (forme acceptée par la validation
+ * d'IBM pour les recherches par mot ; « match_all » : HTTP 400 « Invalid value »
+ * le 16/12). `source` : liste des champs voulus,
+ * demandée seulement quand les résultats arrivent sans titre lisible.
  */
-async function rechercheIbm(recherches, mode = "champs", pagesMax = 0) {
+const REQUETES_IBM = {
+  champs: (texte) => ({ bool: { must: [{ simple_query_string: { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } }),
+  libre: (texte) => ({ bool: { must: [{ simple_query_string: { query: texte } }] } }),
+  tout: () => ({ bool: { must: [] } }),
+};
+const NOMS_IBM = { champs: "par mot (titre et description)", libre: "par mot (partout)", tout: "toutes les offres" };
+const CHAMPS_IBM = ["_id", "title", "url", "description", "field_text_01", "field_keyword_05", "field_keyword_08", "field_keyword_17", "field_keyword_18", "field_keyword_19"];
+
+/** n°47 : une offre d'un résultat d'IBM (null sans titre lisible). */
+function offreIbm(h) {
+  const s = h?._source && typeof h._source === "object" ? h._source : {};
+  const titre = [s.title, Array.isArray(h?.fields?.title) ? h.fields.title[0] : undefined].find((v) => typeof v === "string" && v.trim());
+  if (!titre) return null;
+  const idPoste = String(s.field_text_01 ?? "").trim();
+  const id = idPoste || String(h?._id ?? "");
+  if (!id) return null;
+  return {
+    natif: id,
+    titre: decoderEntites(titre),
+    lieu: [s.field_keyword_19, s.field_keyword_05].filter(Boolean).join(", "),
+    pays: String(s.field_keyword_05 ?? "").length <= 3 ? String(s.field_keyword_05 ?? "") : "",
+    url: idPoste ? `https://careers.ibm.com/careers/JobDetail?jobId=${encodeURIComponent(idPoste)}` : String(s.url ?? ""),
+    date: "",
+    extrait: texteBrut(s.description),
+    equipe: s.field_keyword_08 ?? "",
+    niveauIndice: s.field_keyword_18 ?? "",
+  };
+}
+
+/** n°47 : ce qu'IBM a répondu, en peu de mots (pour l'essai) : total, résultats, champs du premier. */
+function resumeIbm(json) {
+  const hits = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
+  if (!hits) return `réponse sans liste : ${extraitDe(json)}`;
+  const total = Number(json.hits.total?.value ?? json.hits.total ?? 0) || 0;
+  const premier = hits[0];
+  const champs = !premier ? "" : premier._source && typeof premier._source === "object" ? Object.keys(premier._source).slice(0, 12).join(",") || "(vide)" : `pas de _source (${Object.keys(premier).slice(0, 8).join(",")})`;
+  return `total ${total}, ${hits.length} résultat${hits.length > 1 ? "s" : ""}${premier ? `, champs du 1er : ${champs}` : ""}`;
+}
+
+async function rechercheIbm(recherches, mode = "champs", { pagesMax = 0, source = false, limite = 0 } = {}) {
   const vus = new Map();
-  let dernier = null;
-  // Pages de 100 : 10 par mot, 50 sans mot (IBM a environ 5 000 offres) ; l'essai n'en lit qu'une.
-  const pages = pagesMax || (mode === "tout" ? 50 : 10);
+  let resume = "";
+  let coupee = false;
+  // Pages de 100 : 10 par mot, 60 sans mot (IBM a environ 6 000 offres) ; l'essai n'en lit qu'une.
+  const pages = pagesMax || (mode === "tout" ? 60 : 10);
   for (const texte of mode === "tout" ? [""] : recherches) {
-    const requete = mode === "tout" ? { match_all: {} } : { bool: { must: [{ simple_query_string: mode === "libre" ? { query: texte } : { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } };
     for (let from = 0; from < pages * 100; from += 100) {
+      if (limite && vus.size && Date.now() > limite) {
+        coupee = true;
+        break;
+      }
       const json = await demander("https://www-api.ibm.com/search/api/v2", {
         methode: "POST",
         navigateur: true,
@@ -980,42 +1101,35 @@ async function rechercheIbm(recherches, mode = "champs", pagesMax = 0) {
         corps: {
           appId: "careers",
           scopes: ["careers2"],
-          query: requete,
+          query: REQUETES_IBM[mode](texte),
           size: 100,
           from,
           sort: [{ _score: "desc" }],
           lang: "zz",
           localeSelector: {},
           ...(texte ? { sm: { query: texte, lang: "zz" } } : {}),
+          ...(source ? { _source: CHAMPS_IBM } : {}),
         },
       });
-      dernier = json;
+      resume ||= resumeIbm(json);
       const resultats = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
       if (!resultats) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
+      let lisibles = 0;
       for (const h of resultats) {
-        const s = h?._source ?? {};
-        const idPoste = String(s.field_text_01 ?? "").trim();
-        const id = idPoste || String(h?._id ?? "");
-        if (!id || vus.has(id) || !s.title) continue;
-        const adresse = idPoste ? `https://careers.ibm.com/careers/JobDetail?jobId=${encodeURIComponent(idPoste)}` : String(s.url ?? "");
-        vus.set(id, {
-          natif: id,
-          titre: decoderEntites(s.title),
-          lieu: [s.field_keyword_19, s.field_keyword_05].filter(Boolean).join(", "),
-          pays: String(s.field_keyword_05 ?? "").length <= 3 ? String(s.field_keyword_05 ?? "") : "",
-          url: adresse,
-          date: "",
-          extrait: texteBrut(s.description),
-          equipe: s.field_keyword_08 ?? "",
-          niveauIndice: s.field_keyword_18 ?? "",
-        });
+        const o = offreIbm(h);
+        if (!o) continue;
+        lisibles += 1;
+        if (!vus.has(o.natif)) vus.set(o.natif, o);
       }
+      // Des résultats, mais aucun titre lisible dès la 1re page : inutile d'aller plus loin ainsi.
+      if (from === 0 && resultats.length && !lisibles && !vus.size) return { vus, resume, sansTitre: true };
       const total = Number(json.hits.total?.value ?? json.hits.total ?? 0);
       if (resultats.length < 100 || (total && from + 100 >= total)) break;
       await PAUSE(300);
     }
+    if (coupee) break;
   }
-  return { vus, dernier };
+  return { vus, resume, coupee };
 }
 
 /** Numéro (« CX_… ») d'un site Oracle Recruiting Cloud, lu dans sa page publique. */
@@ -1653,7 +1767,8 @@ export const LECTEURS = {
     if (refus && !decrites) throw refus;
     const offres = [...trouves.entries()].map(([id, t]) => ({
       natif: id,
-      titre: t.fiche?.titre || t.titreAdresse || t.texte,
+      // n°47 : le titre écrit dans le lien quand il correspond à l'adresse (ponctuation, majuscules).
+      titre: t.fiche?.titre || titreFidele(t.texte, t.titreAdresse) || t.texte,
       lieu: t.fiche?.lieu || t.lieu,
       pays: t.fiche?.pays ?? "",
       url: t.url,
@@ -1720,16 +1835,37 @@ export const LECTEURS = {
     // Recherche du site carrières d'IBM (www.ibm.com/careers/search) : 100 offres par page.
     // n°45 : « 0 offre » depuis le 15/12 (puis HTTP 502) ; repli sur careers.ibm.com (Avature).
     // n°46 : plus de repli : careers.ibm.com demande une vérification anti-robot
-    // (16/12), jamais contournée. Si la recherche par mot ne rend rien, la même
-    // partout, puis toutes les offres sans mot : rien du tout = échec qui le dit,
-    // avec la réponse d'IBM (essai).
-    let dernier = null;
+    // (16/12), jamais contournée.
+    // n°47 : par mot (titre et description), puis par mot partout, puis toutes
+    // les offres ; une manière qui échoue (HTTP 400…) passe à la suivante, des
+    // résultats sans titre sont redemandés une fois avec la liste des champs.
+    // Rien du tout = échec qui dit ce qu'IBM a répondu à chaque manière (essai).
+    // Refus (HTTP 429, robots.txt, vérification anti-robot) : arrêt tout de suite.
+    const essais = [];
+    let statut = 0;
     for (const mode of ["champs", "libre", "tout"]) {
-      const r = await rechercheIbm(options?.recherches ?? RECHERCHES, mode, options?.pagesMax ?? 0);
-      if (r.vus.size) return [...r.vus.values()];
-      dernier = r.dernier;
+      for (const source of [false, true]) {
+        const nom = `${NOMS_IBM[mode]}${source ? " + liste des champs" : ""}`;
+        let r;
+        try {
+          r = await rechercheIbm(options?.recherches ?? RECHERCHES, mode, { pagesMax: options?.pagesMax ?? 0, source, limite: options?.limite ?? 0 });
+        } catch (e) {
+          if (e?.robots || e?.antiRobot || e?.statut === 429) throw e;
+          statut = e?.statut ?? 0;
+          essais.push(`${nom} : ${e?.statut ? `HTTP ${e.statut}` : (e?.message ?? "erreur")}${e?.extrait ? ` ${couper(e.extrait, 140)}` : ""}`);
+          break;
+        }
+        if (r.vus.size) {
+          const offres = [...r.vus.values()];
+          Object.defineProperty(offres, "note", { value: `recherche « ${nom} »`, enumerable: false });
+          return r.coupee ? enPartie(offres) : offres;
+        }
+        essais.push(`${nom} : ${r.resume || "rien"}`);
+        // Vide pour de bon (aucun résultat) : la liste des champs n'y changerait rien.
+        if (!r.sansTitre) break;
+      }
     }
-    throw new ErreurSource("sa recherche ne rend aucune offre en ce moment", 0, extraitDe(dernier));
+    throw Object.assign(new ErreurSource("sa recherche ne rend aucune offre lisible en ce moment", statut, essais.join(" | ")), { long: true });
   },
   /**
    * Atlassian (n°44) : la liste publique que lit sa page carrières
@@ -2108,6 +2244,7 @@ async function parLots(taches, n, limite) {
  * 16/12 l'auraient encore été aux recherches suivantes. Et une entreprise
  * refusée (HTTP 429) sans rien de lu (`reprendre`) repasse une fois en fin de
  * file s'il reste du temps, au lieu de retenir toute la file sur place.
+ * n°47 : la file Eightfold suit le même ordre.
  */
 async function lireParVoies(entrees, taches, n, limite, lectures = {}) {
   const workday = [];
@@ -2131,16 +2268,19 @@ async function lireParVoies(entrees, taches, n, limite, lectures = {}) {
     return lus;
   };
   // Eightfold (n°44) : sa propre file aussi, une entreprise à la fois.
+  // n°47 : dans le même ordre que Workday (la plus ancienne lecture d'abord) :
+  // Autodesk, dernière de la liste, était remise à chaque recherche (16/12).
+  const fileEightfold = eightfold.slice().sort((a, b) => date(a) - date(b) || a - b);
   const voies = (file.length ? 1 : 0) + (eightfold.length ? 1 : 0);
   const [lus, lusWorkday, lusEightfold] = await Promise.all([
     parLots(autres.map((i) => taches[i]), Math.max(1, n - voies), limite),
     voieWorkday(),
-    parLots(eightfold.map((i) => taches[i]), 1, limite),
+    parLots(fileEightfold.map((i) => taches[i]), 1, limite),
   ]);
   const resultats = new Array(taches.length);
   autres.forEach((i, k) => (resultats[i] = lus[k]));
   file.forEach((i, k) => (resultats[i] = lusWorkday[k]));
-  eightfold.forEach((i, k) => (resultats[i] = lusEightfold[k]));
+  fileEightfold.forEach((i, k) => (resultats[i] = lusEightfold[k]));
   return resultats;
 }
 
@@ -2423,11 +2563,11 @@ const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "w
 /**
  * Sites pas encore lus : ce qu'ils répondent, pour écrire leur lecteur ensuite
  * (n°44 : Klarna et Shopify, lus depuis la n°45 par le lecteur « fiches »).
- * n°46 : ServiceNow publie ses offres sur SmartRecruiters (API documentée) ; en
- * n°44, un tableau de 2 offres seulement y avait été trouvé : la sonde dit
- * combien l'API en annonce (« totalFound ») avant de la brancher.
+ * n°46 : ServiceNow sur SmartRecruiters — réponse du 16/12 : « totalFound » 1
+ * (« Enterprise Sales Associate ») : ce n'est pas son vrai tableau d'offres ;
+ * ServiceNow reste « pas lue automatiquement ». Aucune sonde en n°47.
  */
-const SONDES = [["ServiceNow (SmartRecruiters)", "https://api.smartrecruiters.com/v1/companies/ServiceNow/postings?limit=1"]];
+const SONDES = [];
 
 /**
  * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque
@@ -2456,9 +2596,10 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
       ]);
       const retenues = brutes.filter((b) => b?.titre && adresseWeb(b.url) && familleDuPoste(couper(b.titre, 160), criteres));
       const exemple = retenues[0] ?? brutes[0];
-      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper(exemple?.titre ?? "", 60), lieu: couper(exemple?.lieu ?? "", 50), fiches: brutes.fiches, secondes: Math.round((Date.now() - debut) / 1000) };
+      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper(exemple?.titre ?? "", 60), lieu: couper(exemple?.lieu ?? "", 50), fiches: brutes.fiches, note: brutes.note, secondes: Math.round((Date.now() - debut) / 1000) };
     } catch (e) {
-      return { entree, erreur: e?.message ?? String(e), statut: e?.statut ?? 0, antiRobot: e?.antiRobot === true, extrait: e?.extrait ? couper(e.extrait, 120) : "" };
+      // n°47 : réponse plus longue quand l'erreur résume plusieurs essais (IBM).
+      return { entree, erreur: e?.message ?? String(e), statut: e?.statut ?? 0, antiRobot: e?.antiRobot === true, extrait: e?.extrait ? couper(e.extrait, e?.long ? 700 : 120) : "" };
     } finally {
       clearTimeout(minuterie);
     }
@@ -2488,7 +2629,9 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
     // n°45 : le lieu de l'exemple (lu dans la page pour les sites sans API) et les fiches décrites ;
     // n°46 : et pourquoi une fiche n'en a pas.
     const fiches = r.fiches ? `, fiches décrites : ${r.fiches.decrites}/${r.fiches.ouvertes}${r.fiches.raison ? ` (${r.fiches.raison})` : ""}` : "";
-    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »${r.lieu ? ` · ${r.lieu}` : " · lieu inconnu"})` : ""}${fiches}, ${r.secondes} s`);
+    // n°47 : la manière de chercher qui a marché (IBM).
+    const note = r.note ? `, ${r.note}` : "";
+    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »${r.lieu ? ` · ${r.lieu}` : " · lieu inconnu"})` : ""}${fiches}${note}, ${r.secondes} s`);
   }
   if (choisies.some((s) => s.ats === "workday")) journal(`  (Workday lu par ${curlAbsent || process.env.EMPLOIS_WORKDAY_TRANSPORT === "fetch" ? "fetch : curl absent" : "curl"})`);
   // robots.txt (n°44) : une ligne par site qui refuse, le compte des autres.
