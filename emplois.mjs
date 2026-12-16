@@ -14,15 +14,21 @@
 // SuccessFactors, Oracle, Avature, Apple, Amazon, Google, TikTok, IBM,
 // Atlassian, The Muse). Une entreprise sans plateforme connue est cherchée sur
 // chacune (découverte gardée dans l'état ; un tableau vide ne compte que faute
-// de mieux, n°44).
+// de mieux, n°44). Sites sans API publique (n°45 : Klarna, Shopify,
+// ServiceNow, Disney) : les liens de leur page d'offres ou de leur plan du
+// site, puis la fiche de chaque offre utile (lecteur « fiches »).
+//
+// Pannes (n°45) : une requête en panne passagère est réessayée une fois ; une
+// lecture coupée en route garde ce qu'elle a lu (« lue en partie ») ; Workday
+// et Eightfold ralentissent d'eux-mêmes quand le site refuse (HTTP 429).
 //
 // Règles des sites (n°44) : le robots.txt de chaque site carrières est lu et
 // respecté (voir verifierRobots) ; Meta, qui interdit toute collecte
 // automatique, n'est plus lue (alerte à créer dans l'appli).
 //
 // « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des grandes
-// entreprises, pour le seul mot « marketing », sans rien écrire, puis ce que
-// chaque robots.txt permet et quelques sondes (sites pas encore lus).
+// entreprises, pour le seul mot « marketing », sans rien écrire (titre et lieu
+// d'un exemple, fiches décrites), puis ce que chaque robots.txt permet.
 //
 // Workday (n°42) : requêtes faites par curl (son pare-feu refuse le moteur
 // réseau de Node), une à la fois, avec le nom honnête du relais.
@@ -49,7 +55,10 @@ const DELAI_REQUETE_MS = 15_000;
 // n°43 : 18 minutes (14 avant) pour que la file Workday, une requête à la
 // fois, passe toutes ses entreprises. n°44 : 24 minutes (5 entreprises Workday
 // encore remises le 16/12, en 19 min 52 s) ; le job GitHub a 40 minutes.
-const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 24 * 60_000;
+// n°45 : 38 minutes (la recherche du 16/12 a pris ses 24 minutes : Microsoft,
+// Netflix, Qualcomm et 7 entreprises Workday lues en partie) ; le job a 55 minutes,
+// et la recherche n'a lieu que toutes les 6 heures.
+const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 38 * 60_000;
 const CONCURRENCE = 8;
 // n°43 : plus de limite de 6 000 offres. Ce plafond n'est qu'un garde-fou ;
 // la vraie limite est la place (20 lots de 850 Ko, environ 17 Mo), voir ranger().
@@ -308,8 +317,27 @@ class ErreurSource extends Error {
  * comme un formulaire ; `garderMethode` : suit les redirections en gardant la
  * méthode (une redirection ordinaire change un POST en GET, et la page répond 404).
  */
-async function demander(url, { methode = "GET", corps, formulaire, entetes = {}, brut = false, navigateur = false, garderMethode = false } = {}) {
-  await verifierRobots(url, async (adresse) => (await demander(adresse, { brut: true, navigateur })).texte);
+async function demander(url, options = {}) {
+  await verifierRobots(url, async (adresse) => (await demander(adresse, { brut: true, navigateur: options.navigateur === true })).texte);
+  // n°45 : une panne passagère (délai dépassé, réseau, HTTP 500/502/503/504) est
+  // réessayée une fois après une courte pause (Apple, le 16/12 : toute la
+  // lecture perdue pour une seule page trop lente). Jamais pour un refus
+  // (HTTP 429) : chaque plateforme a sa propre façon d'attendre.
+  const reprises = options.reprises ?? 1;
+  for (let essai = 0; ; essai += 1) {
+    try {
+      return await demanderUneFois(url, options);
+    } catch (e) {
+      if (essai >= reprises || !panneePassagere(e)) throw e;
+      await PAUSE(nombreEnv("EMPLOIS_PAUSE_REPRISE_MS", 3000) * (essai + 1));
+    }
+  }
+}
+
+/** Panne qui vaut une seconde tentative (n°45). */
+export const panneePassagere = (e) => e instanceof ErreurSource && !e.robots && (e.message === "délai dépassé" || e.message === "réseau injoignable" || [500, 502, 503, 504].includes(e.statut));
+
+async function demanderUneFois(url, { methode = "GET", corps, formulaire, entetes = {}, brut = false, navigateur = false, garderMethode = false, delaiMs = DELAI_REQUETE_MS } = {}) {
   let reponse;
   let adresse = url;
   for (let saut = 0; ; saut += 1) {
@@ -325,7 +353,7 @@ async function demander(url, { methode = "GET", corps, formulaire, entetes = {},
         },
         body: corps ? JSON.stringify(corps) : formulaire ? new URLSearchParams(formulaire).toString() : undefined,
         redirect: garderMethode ? "manual" : "follow",
-        signal: AbortSignal.timeout(DELAI_REQUETE_MS),
+        signal: AbortSignal.timeout(delaiMs),
       });
     } catch (e) {
       throw new ErreurSource(e?.name === "TimeoutError" ? "délai dépassé" : "réseau injoignable");
@@ -543,6 +571,43 @@ const PLATEFORMES_AUTO = ["greenhouse", "lever", "ashby", "smartrecruiters", "wo
 // n°42 : ces refus visaient surtout le moteur réseau de Node (voir
 // demanderCurl) ; les requêtes Workday passent donc par curl.
 const nombreEnv = (nom, defaut) => (process.env[nom] !== undefined && Number.isFinite(Number(process.env[nom])) ? Number(process.env[nom]) : defaut);
+
+/**
+ * Rythme d'une plateforme qui limite les requêtes (n°45) : chaque refus
+ * (HTTP 429) double l'écart entre deux requêtes, jusqu'à `max` ; il revient
+ * de moitié après 20 réponses de suite. On ralentit quand le site le
+ * demande : on ne cherche jamais à passer outre.
+ */
+export function rythme(nomEnv, defaut, max) {
+  let ecart = null;
+  let suite = 0;
+  return {
+    ecart: () => ecart ?? nombreEnv(nomEnv, defaut),
+    refus() {
+      ecart = Math.min(max, Math.max(1, (ecart ?? nombreEnv(nomEnv, defaut)) * 2));
+      suite = 0;
+    },
+    reponse() {
+      if (ecart === null) return;
+      suite += 1;
+      if (suite < 20) return;
+      suite = 0;
+      ecart /= 2;
+      if (ecart <= nombreEnv(nomEnv, defaut)) ecart = null;
+    },
+    oublier() {
+      ecart = null;
+      suite = 0;
+    },
+  };
+}
+const rythmeWorkday = rythme("EMPLOIS_ECART_WORKDAY_MS", 800, 8000);
+const rythmeEightfold = rythme("EMPLOIS_ECART_EIGHTFOLD_MS", 2000, 16_000);
+/** Pour les essais : chaque recherche repart au rythme normal. */
+export function oublierRythmes() {
+  rythmeWorkday.oublier();
+  rythmeEightfold.oublier();
+}
 let curlAbsent = false;
 async function transportWorkday(url, options) {
   if (!curlAbsent && process.env.EMPLOIS_WORKDAY_TRANSPORT !== "fetch") {
@@ -566,7 +631,7 @@ let fileWorkday = Promise.resolve();
 let dernierWorkday = 0;
 function tourWorkday(appel) {
   const tour = fileWorkday.then(async () => {
-    const attente = dernierWorkday + nombreEnv("EMPLOIS_ECART_WORKDAY_MS", 800) - Date.now();
+    const attente = dernierWorkday + rythmeWorkday.ecart() - Date.now();
     if (attente > 0) await PAUSE(attente);
     try {
       return await appel();
@@ -587,8 +652,11 @@ async function demanderWorkday(url, options, pausesImposees = null) {
   const pauses = pausesImposees ?? pausesWorkday();
   for (let essai = 0; ; essai += 1) {
     try {
-      return await tourWorkday(() => transportWorkday(url, options));
+      const json = await tourWorkday(() => transportWorkday(url, options));
+      rythmeWorkday.reponse();
+      return json;
     } catch (e) {
+      if (e?.statut === 429) rythmeWorkday.refus();
       if (e?.statut !== 429 || essai >= pauses.length) throw e;
       await PAUSE(pauses[essai]);
     }
@@ -600,31 +668,42 @@ async function demanderWorkday(url, options, pausesImposees = null) {
 // une entreprise à la fois (voir lireParVoies) et 2 s entre deux requêtes.
 let dernierEightfold = 0;
 async function demanderEightfold(url, options) {
-  const attente = dernierEightfold + nombreEnv("EMPLOIS_ECART_EIGHTFOLD_MS", 2000) - Date.now();
+  const attente = dernierEightfold + rythmeEightfold.ecart() - Date.now();
   if (attente > 0) await PAUSE(attente);
   try {
-    return await demander(url, options);
+    const json = await demander(url, options);
+    rythmeEightfold.reponse();
+    return json;
+  } catch (e) {
+    // n°45 : Microsoft, Netflix et Qualcomm « lues en partie » le 16/12 (refus
+    // en cours de route) : après un refus, les requêtes suivantes s'espacent.
+    if (e?.statut === 429) rythmeEightfold.refus();
+    throw e;
   } finally {
     dernierEightfold = Date.now();
   }
 }
-const pause429Eightfold = () => nombreEnv("EMPLOIS_PAUSE_429_EIGHTFOLD_MS", 20_000);
+/** Pause après le n-ième refus d'Eightfold pour un même mot (n°45 : 20 s, 40 s, 60 s ; avant : 20 s, deux fois). */
+const pause429Eightfold = (n = 1) => nombreEnv("EMPLOIS_PAUSE_429_EIGHTFOLD_MS", 20_000) * n;
+const REFUS_EIGHTFOLD_MAX = 3;
 
 /** Ancienne recherche publique d'Eightfold (Netflix) : 10 offres par page. */
-async function eightfoldV2({ hote, domaine }, recherches) {
+async function eightfoldV2({ hote, domaine }, recherches, limite = 0, pagesMax = 30) {
   const vus = new Map();
   let coupee = false;
   for (const texte of recherches) {
     let refus = 0;
     for (let start = 0; start < 300; start += 10) {
+      if (start / 10 >= pagesMax) break;
+      if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
       let json;
       try {
         json = await demanderEightfold(`https://${hote}/api/apply/v2/jobs?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&start=${start}&num=10&sort_by=relevance`, { navigateur: true });
       } catch (e) {
-        // Trop de demandes (HTTP 429) : une pause, deux fois au plus, puis on garde ce qui est lu.
-        if (e.statut === 429 && refus < 2) {
+        // Trop de demandes (HTTP 429) : des pauses de plus en plus longues (n°45 : trois), puis on garde ce qui est lu.
+        if (e.statut === 429 && refus < REFUS_EIGHTFOLD_MAX) {
           refus += 1;
-          await PAUSE(pause429Eightfold());
+          await PAUSE(pause429Eightfold(refus));
           start -= 10;
           continue;
         }
@@ -658,6 +737,182 @@ async function eightfoldV2({ hote, domaine }, recherches) {
   return coupee ? enPartie([...vus.values()]) : [...vus.values()];
 }
 
+// ---------------------------------------------------------------------------
+// Pages HTML (n°45) : Avature (Electronic Arts, IBM) et fiches d'offres
+// (Klarna sur Deel, Shopify, ServiceNow, Disney), pour les sites sans API publique.
+// ---------------------------------------------------------------------------
+
+/** Titre lisible tiré d'un bout d'adresse (« partner-field-marketing-manager » → « Partner Field Marketing Manager »). */
+export function titreDeSlug(slug) {
+  let t = String(slug ?? "");
+  try {
+    t = decodeURIComponent(t);
+  } catch {
+    // Laissé tel quel.
+  }
+  return t
+    .replace(/[-_+]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(^|\s)(\p{Ll})/gu, (_, a, c) => a + c.toUpperCase());
+}
+
+/** Textes de liens qui ne sont pas un titre (« Apply », « Learn more »…). */
+const TEXTE_DE_BOUTON = /^(apply( now)?|postuler|learn more|en savoir plus|read more|see more|more|view( job| details| role| position)?|voir( l'offre| le poste)?|details|job details|share|save)$/i;
+
+/** Lieu écrit près d'un lien d'offre (classe « …location… », ou étiquette « Location : »). */
+export function lieuDansHtml(segment) {
+  const s = String(segment ?? "");
+  const parClasse = s.match(/class\s*=\s*["'][^"']*\blocations?\b[^"']*["'][^>]*>([\s\S]{0,400})/i);
+  if (parClasse) {
+    const premier = texteBrut(parClasse[1], 300)
+      .split("·")
+      .map((x) => x.trim())
+      .filter(Boolean)[0];
+    const t = (premier ?? "").replace(/^(locations?|lieu)\s*:?\s*/i, "").trim();
+    if (t) return couper(t, 120);
+  }
+  const parEtiquette = texteBrut(s, 600).match(/\b(?:Locations?|Work Location|Lieu)\s*[:·]?\s*·?\s*([^·|]{2,100})/i);
+  return parEtiquette ? couper(parEtiquette[1].trim(), 120) : "";
+}
+
+/**
+ * Liens d'offres d'une page HTML : ceux dont l'adresse (complète) répond à
+ * `motif` (expression régulière ; groupes nommés « id », et facultatifs
+ * « titre » et « lieu » tirés de l'adresse). Un seul par offre, dans l'ordre :
+ * texte du premier lien qui n'est pas un bouton, lieu écrit juste après.
+ */
+export function liensDeLaPage(html, motif, base) {
+  const re = new RegExp(motif, "i");
+  const page = String(html ?? "");
+  const ancres = [];
+  for (const m of page.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    const href = m[1].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const brut = decoderEntites(href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
+    if (!brut) continue;
+    let url;
+    try {
+      url = new URL(brut, base).toString();
+    } catch {
+      continue;
+    }
+    const r = url.match(re);
+    if (!r) continue;
+    // Lien qui couvre toute la carte de l'offre (Deel, Shopify) : le titre en est le premier bloc.
+    const premier = texteBrut(m[2], 300).split("·").map((x) => x.trim()).filter(Boolean)[0] ?? "";
+    ancres.push({ url, groupes: r.groups ?? {}, texte: couper(premier, 160), fin: m.index + m[0].length, debut: m.index });
+  }
+  const parId = new Map();
+  ancres.forEach((a, k) => {
+    const id = a.groupes.id ?? a.url;
+    const suite = page.slice(a.fin, Math.min(ancres[k + 1]?.debut ?? page.length, a.fin + 2000));
+    const texte = TEXTE_DE_BOUTON.test(a.texte) ? "" : a.texte;
+    const deja = parId.get(id);
+    if (deja) {
+      if (!deja.texte && texte) deja.texte = texte;
+      if (!deja.lieu) deja.lieu = lieuDansHtml(suite);
+      return;
+    }
+    parId.set(id, { id, url: a.url, groupes: a.groupes, texte, lieu: lieuDansHtml(suite) });
+  });
+  return [...parId.values()];
+}
+
+/** Description schema.org « JobPosting » d'une page d'offre (celle que lit Google pour ses offres d'emploi), ou null. */
+export function offreJsonLd(html) {
+  for (const m of String(html ?? "").matchAll(/<script[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    let donnees = null;
+    for (const brut of [m[1], m[1].replace(/[\u0000-\u001f]+/g, " ")]) {
+      try {
+        donnees = JSON.parse(brut.trim());
+        break;
+      } catch {
+        // Essai suivant.
+      }
+    }
+    const pile = [donnees];
+    while (pile.length) {
+      const x = pile.shift();
+      if (!x || typeof x !== "object") continue;
+      if (Array.isArray(x)) {
+        pile.push(...x);
+        continue;
+      }
+      if ([].concat(x["@type"] ?? []).includes("JobPosting")) return x;
+      if (x["@graph"]) pile.push(x["@graph"]);
+    }
+  }
+  return null;
+}
+
+/** Champs d'une offre tirés d'un JobPosting. */
+export function depuisJsonLd(jp) {
+  const nomDe = (v) => (typeof v === "string" ? v : typeof v?.name === "string" ? v.name : "");
+  const adresses = [].concat(jp?.jobLocation ?? []).map((l) => l?.address ?? l ?? {});
+  const lieux = adresses.map((a) => [a.addressLocality, a.addressRegion, nomDe(a.addressCountry)].filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim()).join(", ")).filter(Boolean);
+  const exigences = [].concat(jp?.applicantLocationRequirements ?? []).map(nomDe).filter(Boolean);
+  const teletravail = /TELECOMMUTE/i.test(String(jp?.jobLocationType ?? ""));
+  const premier = nomDe(adresses[0]?.addressCountry).trim().toUpperCase();
+  return {
+    titre: decoderEntites(String(jp?.title ?? "")).trim(),
+    lieu: [...new Set([...lieux, ...exigences])].join(" · ") || (teletravail ? "Remote" : ""),
+    pays: /^[A-Z]{2}$/.test(premier) ? premier : ISO3[premier] ?? "",
+    date: dateDe(jp?.datePosted),
+    extrait: texteBrut(jp?.description),
+    teletravail,
+    contrat: contratDuPoste("", [].concat(jp?.employmentType ?? []).join(" ")),
+  };
+}
+
+/** Recherche d'IBM (www-api.ibm.com), offres par identifiant. */
+async function rechercheIbm(recherches) {
+  const vus = new Map();
+  for (const texte of recherches) {
+    for (let from = 0; from < 1000; from += 100) {
+      const json = await demander("https://www-api.ibm.com/search/api/v2", {
+        methode: "POST",
+        navigateur: true,
+        entetes: { Origin: "https://www.ibm.com", Referer: "https://www.ibm.com/careers/search" },
+        corps: {
+          appId: "careers",
+          scopes: ["careers2"],
+          query: { bool: { must: [{ simple_query_string: { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } },
+          size: 100,
+          from,
+          sort: [{ _score: "desc" }],
+          lang: "zz",
+          localeSelector: {},
+          sm: { query: texte, lang: "zz" },
+        },
+      });
+      const resultats = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
+      if (!resultats) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
+      for (const h of resultats) {
+        const s = h?._source ?? {};
+        const idPoste = String(s.field_text_01 ?? "").trim();
+        const id = idPoste || String(h?._id ?? "");
+        if (!id || vus.has(id) || !s.title) continue;
+        const adresse = idPoste ? `https://careers.ibm.com/careers/JobDetail?jobId=${encodeURIComponent(idPoste)}` : String(s.url ?? "");
+        vus.set(id, {
+          natif: id,
+          titre: decoderEntites(s.title),
+          lieu: [s.field_keyword_19, s.field_keyword_05].filter(Boolean).join(", "),
+          pays: String(s.field_keyword_05 ?? "").length <= 3 ? String(s.field_keyword_05 ?? "") : "",
+          url: adresse,
+          date: "",
+          extrait: texteBrut(s.description),
+          equipe: s.field_keyword_08 ?? "",
+          niveauIndice: s.field_keyword_18 ?? "",
+        });
+      }
+      const total = Number(json.hits.total?.value ?? json.hits.total ?? 0);
+      if (resultats.length < 100 || (total && from + 100 >= total)) break;
+      await PAUSE(300);
+    }
+  }
+  return vus;
+}
+
 /** Numéro (« CX_… ») d'un site Oracle Recruiting Cloud, lu dans sa page publique. */
 async function numeroSiteOracle(hote, chemin) {
   const { texte } = await demander(`https://${hote}/hcmUI/CandidateExperience/en/sites/${encodeURIComponent(chemin)}/jobs`, { brut: true, navigateur: true });
@@ -674,7 +929,8 @@ export const LECTEURS = {
       natif: j.id,
       titre: j.title,
       lieu: j.location?.name ?? "",
-      url: j.absolute_url,
+      // n°45 : adresse de l'entreprise (http:// accepté, voir adresseWeb), sinon la page de l'offre chez Greenhouse.
+      url: adresseWeb(j.absolute_url) || `https://job-boards.greenhouse.io/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(j.id)}`,
       date: dateDe(j.first_published ?? j.updated_at),
       extrait: texteBrut(j.content),
     }));
@@ -832,24 +1088,29 @@ export const LECTEURS = {
     }
     return arret ? enPartie([...vus.values()]) : [...vus.values()];
   },
-  async eightfold({ hote, domaine }, { recherches }) {
+  async eightfold({ hote, domaine }, { recherches, limite = 0, pagesMax = 30 }) {
     const vus = new Map();
     let premiere = true;
     let coupee = false;
     for (const texte of recherches) {
       let refus = 0;
       for (let start = 0; start < 300; start += 10) {
+        // L'essai (n°45) : une page par site, pour vérifier l'accès.
+        if (start / 10 >= pagesMax) break;
+        // n°45 : temps de la recherche écoulé : on garde ce qui est lu.
+        if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
         let json;
         try {
           json = await demanderEightfold(`https://${hote}/api/pcsx/search?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&location=&start=${start}&sort_by=timestamp`);
         } catch (e) {
           // Netflix et d'autres n'ouvrent pas la recherche récente (« pcsx ») : HTTP 403 ou 404.
           // Leur ancienne recherche publique (/api/apply/v2/jobs) rend les mêmes offres.
-          if (premiere && (e.statut === 403 || e.statut === 404)) return eightfoldV2({ hote, domaine }, recherches);
-          // Microsoft limite fort (HTTP 429) : une pause, puis on garde ce qui est lu.
-          if (e.statut === 429 && refus < 2) {
+          if (premiere && (e.statut === 403 || e.statut === 404)) return eightfoldV2({ hote, domaine }, recherches, limite, pagesMax);
+          // Microsoft limite fort (HTTP 429) : des pauses de plus en plus longues
+          // (et des requêtes plus espacées, voir demanderEightfold), puis on garde ce qui est lu.
+          if (e.statut === 429 && refus < REFUS_EIGHTFOLD_MAX) {
             refus += 1;
-            await PAUSE(pause429Eightfold());
+            await PAUSE(pause429Eightfold(refus));
             start -= 10;
             continue;
           }
@@ -881,11 +1142,24 @@ export const LECTEURS = {
     }
     return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
-  async amazon(_entree, { recherches }) {
+  async amazon(_entree, { recherches, limite = 0 }) {
+    // n°45 : une page qui échoue encore après la reprise fait passer au mot
+    // suivant (deux échecs : arrêt) ; ce qui est lu est gardé.
     const vus = new Map();
+    let echecs = 0;
+    let coupee = false;
     for (const texte of recherches) {
       for (let offset = 0; offset < 600; offset += 100) {
-        const json = await demander(`https://www.amazon.jobs/en/search.json?base_query=${encodeURIComponent(texte)}&offset=${offset}&result_limit=100&sort=recent`);
+        if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
+        let json;
+        try {
+          json = await demander(`https://www.amazon.jobs/en/search.json?base_query=${encodeURIComponent(texte)}&offset=${offset}&result_limit=100&sort=recent`);
+        } catch (e) {
+          if (!vus.size || e?.robots) throw e;
+          coupee = true;
+          echecs += 1;
+          break;
+        }
         const postes = Array.isArray(json?.jobs) ? json.jobs : null;
         if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const j of postes) {
@@ -904,12 +1178,17 @@ export const LECTEURS = {
         }
         if (postes.length < 100 || offset + 100 >= (json.hits ?? 0)) break;
       }
+      if (echecs >= 2) break;
     }
-    return [...vus.values()];
+    return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
-  async apple(_entree, { recherches }) {
+  async apple(_entree, { recherches, limite = 0 }) {
     // Poignée de main : jeton CSRF + cookies de session, puis recherche (20 offres par page).
-    const { reponse } = await demander("https://jobs.apple.com/api/v1/CSRFToken", { brut: true, navigateur: true });
+    // n°45 : 25 s par page (une seule page trop lente faisait tout perdre le
+    // 16/12 : « délai dépassé ») ; une page qui échoue encore après la reprise de
+    // demander() fait passer au mot suivant, et deux échecs arrêtent la lecture :
+    // ce qui est lu est gardé (« lue en partie »).
+    const { reponse } = await demander("https://jobs.apple.com/api/v1/CSRFToken", { brut: true, navigateur: true, delaiMs: 25_000 });
     const jeton = reponse.headers.get("x-apple-csrf-token");
     const cookies = (reponse.headers.getSetCookie?.() ?? [])
       .map((c) => c.split(";")[0])
@@ -917,14 +1196,26 @@ export const LECTEURS = {
       .join("; ");
     if (!jeton) throw new ErreurSource("jeton Apple absent");
     const vus = new Map();
+    let echecs = 0;
+    let coupee = false;
     for (const texte of recherches) {
       for (let page = 1; page <= 60; page += 1) {
-        const json = await demander("https://jobs.apple.com/api/v1/search", {
-          methode: "POST",
-          navigateur: true,
-          entetes: { "x-apple-csrf-token": jeton, Cookie: cookies, browserlocale: "en-us", locale: "EN_US", Origin: "https://jobs.apple.com", Referer: "https://jobs.apple.com/en-us/search" },
-          corps: { query: texte, filters: {}, page, locale: "en-us", sort: "newest", format: { longDate: "MMMM D, YYYY", mediumDate: "MMM D, YYYY" } },
-        });
+        if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
+        let json;
+        try {
+          json = await demander("https://jobs.apple.com/api/v1/search", {
+            methode: "POST",
+            navigateur: true,
+            delaiMs: 25_000,
+            entetes: { "x-apple-csrf-token": jeton, Cookie: cookies, browserlocale: "en-us", locale: "EN_US", Origin: "https://jobs.apple.com", Referer: "https://jobs.apple.com/en-us/search" },
+            corps: { query: texte, filters: {}, page, locale: "en-us", sort: "newest", format: { longDate: "MMMM D, YYYY", mediumDate: "MMM D, YYYY" } },
+          });
+        } catch (e) {
+          if (!vus.size || e?.robots) throw e;
+          coupee = true;
+          echecs += 1;
+          break;
+        }
         const postes = Array.isArray(json?.res?.searchResults) ? json.res.searchResults : null;
         if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
         for (const j of postes) {
@@ -950,8 +1241,9 @@ export const LECTEURS = {
         if (postes.length < 20 || page * 20 >= (json.res.totalRecords ?? 0)) break;
         await PAUSE(400);
       }
+      if (echecs >= 2) break;
     }
-    return [...vus.values()];
+    return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
   async google(_entree, { recherches, pays = [] }) {
     // Page de résultats publique, sans API : liens d'offres seulement (titre tiré de l'adresse).
@@ -1086,51 +1378,194 @@ export const LECTEURS = {
    * des offres (fait pour être lu par des programmes), toutes les offres,
    * page par page. `chemin` : « en_US/careers/SearchJobs ».
    */
-  async avature({ hote, chemin = "en_US/careers/SearchJobs" }, { limite = 0 } = {}) {
+  /**
+   * Avature (Electronic Arts, IBM). n°44 lisait son flux RSS : il ne rend que
+   * les 20 plus anciennes offres (16/12 : 20 offres pour EA, qui en a 300).
+   * n°45 : la page de recherche publique, page après page (`jobOffset` : offres
+   * déjà vues ; le site fixe la taille des pages), par mot (`search=`) ou
+   * toutes les offres d'un coup (`tout`, pour un site de quelques centaines).
+   */
+  async avature({ hote, chemin = "en_US/careers/SearchJobs", tout = false }, { recherches = [], limite = 0, pagesMax } = {}) {
     const vus = new Map();
     let premiere = "";
-    for (let debut = 0, page = 0; page < 30; page += 1) {
-      if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
-      const { texte } = await demander(`https://${hote}/${chemin}/feed/?jobRecordsPerPage=100&jobOffset=${debut}`, { brut: true, navigateur: true });
-      premiere ||= texte;
-      const items = texte.split(/<item[\s>]/i).slice(1);
-      let nouveaux = 0;
-      for (const item of items) {
-        const champ = (nom) => decoderEntites((item.match(new RegExp(`<${nom}[^>]*>([\\s\\S]*?)</${nom}>`, "i"))?.[1] ?? "").replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, "")).trim();
-        const url = champ("link") || champ("guid");
-        if (!/^https:\/\//.test(url)) continue;
-        const id = url.match(/\/(\d{4,})\/?(?:[?#].*)?$/)?.[1] ?? url;
-        if (vus.has(id)) continue;
-        nouveaux += 1;
-        const description = champ("description");
-        const lieu = texteBrut(description, 400).match(/\b(?:Locations?|Work Location|Lieu)\s*[:\-]\s*([^·|\n]{2,80})/i)?.[1]?.trim() ?? "";
-        vus.set(id, {
-          natif: id,
-          titre: champ("title").replace(/^[A-Z]{0,5}\d{5,}\s*[-–:]?\s*/, ""),
-          lieu,
-          url,
-          date: dateDe(champ("pubDate")),
-          extrait: texteBrut(description),
-        });
+    let coupee = false;
+    // Pages de 6 à 20 offres selon le site : 100 pages pour tout lire, 40 par mot.
+    const plafond = pagesMax ?? (tout ? 100 : 40);
+    for (const texte of tout ? [""] : recherches) {
+      let offset = 0;
+      for (let page = 0; page < plafond; page += 1) {
+        if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
+        const adresse = `https://${hote}/${chemin}/?${texte ? `search=${encodeURIComponent(texte)}&` : ""}jobOffset=${offset}`;
+        let html;
+        try {
+          ({ texte: html } = await demander(adresse, { brut: true, navigateur: true }));
+        } catch (e) {
+          // HTTP 406 : trop loin dans la liste pour ce site (vu ailleurs à partir de 2 000 offres).
+          if (e?.statut === 406 && vus.size) break;
+          if (vus.size && !e?.robots) {
+            coupee = true;
+            break;
+          }
+          throw e;
+        }
+        premiere ||= html;
+        const liens = liensDeLaPage(html, "/careers/JobDetail/(?<titre>[^/?#\"']+)/(?<id>\\d+)", adresse);
+        let nouveaux = 0;
+        for (const l of liens) {
+          if (vus.has(l.id)) continue;
+          nouveaux += 1;
+          vus.set(l.id, { natif: l.id, titre: l.texte || titreDeSlug(l.groupes.titre), lieu: l.lieu, url: l.url, date: "", extrait: "" });
+        }
+        if (!nouveaux) break;
+        offset += liens.length;
       }
-      // Pas de page suivante (ou paramètre de page ignoré) : la même page revient, rien de nouveau.
-      if (!nouveaux) break;
-      debut += items.length;
     }
-    if (!vus.size) throw new ErreurSource("flux sans offre (adresse changée ?)", 0, couper(premiere, 160));
-    return [...vus.values()];
+    if (!vus.size) throw new ErreurSource("aucune offre dans la page (page changée ?)", 0, couper(texteBrut(premiere, 400), 160));
+    return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
-  async tiktok(_entree, { recherches }) {
+  /**
+   * Fiches d'offres (n°45) pour les sites sans API publique : Klarna (Deel),
+   * Shopify, ServiceNow, Disney. Les liens des offres viennent de la page de
+   * la liste (`liste`, « {page} » pour la lire page après page) ou du plan du
+   * site (`sitemap` ; à défaut, ceux annoncés par son robots.txt). `lien` :
+   * expression des adresses d'offres (groupes nommés id, et titre ou lieu
+   * quand l'adresse les contient). Puis la fiche de chaque offre utile, une à
+   * la fois : sa description schema.org (titre, lieu, date). Une offre dont le
+   * titre (tiré du lien) est sans rapport n'est pas ouverte ; si les premières
+   * fiches n'ont pas de description, les autres ne le sont pas non plus.
+   */
+  async fiches({ liste, sitemap, lien }, { utile, limite = 0, pagesMax = 60, essai = false } = {}) {
+    const motif = new RegExp(lien, "i");
+    const trouves = new Map();
+    let premiere = "";
+    let coupee = false;
+    const ajouter = (url, texte = "", date = "", lieu = "") => {
+      const m = url.match(motif);
+      if (!m) return;
+      const g = m.groups ?? {};
+      const id = g.id ?? url;
+      const deja = trouves.get(id);
+      if (deja) {
+        if (!deja.texte && texte) deja.texte = texte;
+        return;
+      }
+      trouves.set(id, { url, texte, titreAdresse: g.titre ? titreDeSlug(g.titre) : "", lieu: lieu || (g.lieu ? titreDeSlug(g.lieu) : ""), date: dateDe(date) });
+    };
+    if (sitemap) {
+      const plans = [sitemap];
+      const lus = new Set();
+      while (plans.length && lus.size < 30) {
+        const plan = plans.shift();
+        if (lus.has(plan)) continue;
+        lus.add(plan);
+        let xml;
+        try {
+          ({ texte: xml } = await demander(plan, { brut: true, navigateur: true }));
+        } catch (e) {
+          // Plan absent à cette adresse : ceux que le robots.txt du site annonce.
+          if (e?.statut !== 404 || lus.size > 1) throw e;
+          const { texte: robots } = await demander(new URL("/robots.txt", plan).toString(), { brut: true, navigateur: true });
+          const annonces = [...robots.matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)].map((r) => r[1]);
+          if (!annonces.length) throw e;
+          plans.push(...annonces);
+          continue;
+        }
+        premiere ||= xml;
+        for (const m of xml.matchAll(/<(sitemap|url)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+          const loc = decoderEntites(m[2].match(/<loc>\s*(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?\s*<\/loc>/i)?.[1] ?? "").trim();
+          if (!loc) continue;
+          if (m[1].toLowerCase() === "sitemap") plans.push(loc);
+          else ajouter(loc, "", m[2].match(/<lastmod>\s*([^<\s]+)/i)?.[1] ?? "");
+        }
+      }
+    } else {
+      for (let page = 1; page <= pagesMax; page += 1) {
+        if (limite && trouves.size && Date.now() > limite) {
+          coupee = true;
+          break;
+        }
+        const adresse = liste.replace("{page}", String(page));
+        let html;
+        try {
+          ({ texte: html } = await demander(adresse, { brut: true, navigateur: true }));
+        } catch (e) {
+          if (trouves.size && !e?.robots) {
+            coupee = true;
+            break;
+          }
+          throw e;
+        }
+        premiere ||= html;
+        const avant = trouves.size;
+        for (const l of liensDeLaPage(html, lien, adresse)) ajouter(l.url, l.texte, "", l.lieu);
+        if (!liste.includes("{page}") || trouves.size === avant) break;
+      }
+    }
+    if (!trouves.size) throw new ErreurSource("aucun lien d'offre (page changée ?)", 0, couper(texteBrut(premiere, 400), 160));
+    // Les fiches des offres utiles, une à la fois.
+    let ouvertes = 0;
+    let decrites = 0;
+    let refus = null;
+    for (const t of trouves.values()) {
+      const titre = t.titreAdresse || t.texte;
+      if (titre && utile && !utile(titre)) continue;
+      if (essai && ouvertes >= 3) break;
+      if (ouvertes >= 250 || (ouvertes >= 5 && !decrites) || (limite && Date.now() > limite)) break;
+      if (ouvertes) await PAUSE(nombreEnv("EMPLOIS_PAUSE_FICHES_MS", 300));
+      ouvertes += 1;
+      try {
+        const { texte: html } = await demander(t.url, { brut: true, navigateur: true });
+        const jp = offreJsonLd(html);
+        if (!jp) continue;
+        const d = depuisJsonLd(jp);
+        if (!d.titre) continue;
+        decrites += 1;
+        t.fiche = d;
+      } catch (e) {
+        if (e?.robots) {
+          refus = e;
+          break;
+        }
+      }
+    }
+    if (refus && !decrites) throw refus;
+    const offres = [...trouves.entries()].map(([id, t]) => ({
+      natif: id,
+      titre: t.fiche?.titre || t.titreAdresse || t.texte,
+      lieu: t.fiche?.lieu || t.lieu,
+      pays: t.fiche?.pays ?? "",
+      url: t.url,
+      date: t.fiche?.date || t.date,
+      extrait: t.fiche?.extrait ?? "",
+      teletravail: t.fiche?.teletravail === true || estTeletravail(t.lieu),
+      ...(t.fiche?.contrat ? { contrat: t.fiche.contrat } : {}),
+    })).filter((o) => o.titre);
+    Object.defineProperty(offres, "fiches", { value: { ouvertes, decrites }, enumerable: false });
+    return coupee ? enPartie(offres) : offres;
+  },
+  async tiktok(_entree, { recherches, limite = 0 }) {
     // API de lifeattiktok.com : il faut annoncer le site (en-tête website-path), sinon HTTP 400.
+    // n°45 : comme Apple et Amazon, une page en échec ne fait plus tout perdre.
     const vus = new Map();
+    let echecs = 0;
+    let coupee = false;
     for (const texte of recherches) {
       for (let offset = 0; offset < 1000; offset += 100) {
-        const json = await demander("https://api.lifeattiktok.com/api/v1/public/supplier/search/job/posts", {
-          methode: "POST",
-          navigateur: true,
-          entetes: { "website-path": "tiktok", Origin: "https://lifeattiktok.com", Referer: "https://lifeattiktok.com/" },
-          corps: { keyword: texte, limit: 100, offset },
-        });
+        if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
+        let json;
+        try {
+          json = await demander("https://api.lifeattiktok.com/api/v1/public/supplier/search/job/posts", {
+            methode: "POST",
+            navigateur: true,
+            entetes: { "website-path": "tiktok", Origin: "https://lifeattiktok.com", Referer: "https://lifeattiktok.com/" },
+            corps: { keyword: texte, limit: 100, offset },
+          });
+        } catch (e) {
+          if (!vus.size || e?.robots) throw e;
+          coupee = true;
+          echecs += 1;
+          break;
+        }
         if (typeof json?.code === "number" && json.code !== 0) throw new ErreurSource(`refus du site (${couper(json.message ?? json.code, 60)})`);
         const donnees = json?.data ?? {};
         const postes = Array.isArray(donnees.job_post_list) ? donnees.job_post_list : trouverListe(donnees, ["id", "title"]);
@@ -1155,56 +1590,24 @@ export const LECTEURS = {
         if (postes.length < 100 || (total && offset + 100 >= total)) break;
         await PAUSE(300);
       }
+      if (echecs >= 2) break;
     }
-    return [...vus.values()];
+    return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
-  async ibm(_entree, { recherches }) {
+  async ibm(_entree, options) {
     // Recherche du site carrières d'IBM (www.ibm.com/careers/search) : 100 offres par page.
-    const vus = new Map();
-    for (const texte of recherches) {
-      for (let from = 0; from < 1000; from += 100) {
-        const json = await demander("https://www-api.ibm.com/search/api/v2", {
-          methode: "POST",
-          navigateur: true,
-          entetes: { Origin: "https://www.ibm.com", Referer: "https://www.ibm.com/careers/search" },
-          corps: {
-            appId: "careers",
-            scopes: ["careers2"],
-            query: { bool: { must: [{ simple_query_string: { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } },
-            size: 100,
-            from,
-            sort: [{ _score: "desc" }],
-            lang: "zz",
-            localeSelector: {},
-            sm: { query: texte, lang: "zz" },
-          },
-        });
-        const resultats = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
-        if (!resultats) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
-        for (const h of resultats) {
-          const s = h?._source ?? {};
-          const idPoste = String(s.field_text_01 ?? "").trim();
-          const id = idPoste || String(h?._id ?? "");
-          if (!id || vus.has(id) || !s.title) continue;
-          const adresse = idPoste ? `https://careers.ibm.com/careers/JobDetail?jobId=${encodeURIComponent(idPoste)}` : String(s.url ?? "");
-          vus.set(id, {
-            natif: id,
-            titre: decoderEntites(s.title),
-            lieu: [s.field_keyword_19, s.field_keyword_05].filter(Boolean).join(", "),
-            pays: String(s.field_keyword_05 ?? "").length <= 3 ? String(s.field_keyword_05 ?? "") : "",
-            url: adresse,
-            date: "",
-            extrait: texteBrut(s.description),
-            equipe: s.field_keyword_08 ?? "",
-            niveauIndice: s.field_keyword_18 ?? "",
-          });
-        }
-        const total = Number(json.hits.total?.value ?? json.hits.total ?? 0);
-        if (resultats.length < 100 || (total && from + 100 >= total)) break;
-        await PAUSE(300);
-      }
+    // n°45 : en panne depuis le 15/12 (« 0 offre », puis HTTP 502 ; la page
+    // d'IBM dit « search temporarily unavailable ») : si elle ne rend rien, le
+    // site Avature d'IBM (careers.ibm.com), recherche par mot.
+    const repli = () => LECTEURS.avature({ hote: "careers.ibm.com", chemin: "en_US/careers/SearchJobs" }, options);
+    let vus;
+    try {
+      vus = await rechercheIbm(options.recherches);
+    } catch (e) {
+      if (e?.robots) throw e;
+      return repli();
     }
-    return [...vus.values()];
+    return vus.size ? [...vus.values()] : repli();
   },
   /**
    * Atlassian (n°44) : la liste publique que lit sa page carrières
@@ -1360,11 +1763,25 @@ export function chercherMaintenant(criteres, etat, maintenant) {
 const DUREE_VIE_EXTRAIT = 700;
 
 /** Offre rangée (clés courtes : des milliers d'offres tiennent en quelques documents). */
+/**
+ * Adresse d'une offre, toujours en https (n°45) : Square (Block) donne des
+ * adresses « http:// » (16/12 : 174 offres lues, 0 gardée). Une adresse sans
+ * protocole, relative ou vide ne vaut rien : chaîne vide.
+ */
+export function adresseWeb(url) {
+  const u = String(url ?? "").trim();
+  if (/^https:\/\/[^/\s]/i.test(u)) return u;
+  if (/^http:\/\/[^/\s]/i.test(u)) return `https://${u.slice(7)}`;
+  if (/^\/\/[^/\s]/.test(u)) return `https:${u}`;
+  return "";
+}
+
 export function normaliserOffre(brute, entree, source, criteres, maintenant = Date.now()) {
   const titre = couper(brute.titre, 160);
   const f = familleDuPoste(titre, criteres);
   if (!f || !criteres.familles[f]) return null;
-  if (!/^https:\/\//.test(String(brute.url ?? ""))) return null;
+  const url = adresseWeb(brute.url);
+  if (!url) return null;
   const lieu = couper(brute.lieu, 140);
   const pays = paysDuLieu(lieu, brute.pays);
   const teletravail = brute.teletravail === true || estTeletravail(lieu);
@@ -1376,7 +1793,7 @@ export function normaliserOffre(brute, entree, source, criteres, maintenant = Da
     t: titre,
     l: lieu,
     p: pays,
-    u: String(brute.url).slice(0, 400),
+    u: url.slice(0, 400),
     d: brute.date || "",
     v: new Date(maintenant).toISOString().slice(0, 10),
     f,
@@ -1612,6 +2029,7 @@ async function lireParVoies(entrees, taches, n, limite, lectures = {}) {
  */
 export async function chercherOffres({ criteres, decouvertes = {}, lectures = {}, maintenant = Date.now(), sources = lireSources(), lecteurs = LECTEURS }) {
   const limite = Date.now() + BUDGET_MS;
+  oublierRythmes();
   const iso = new Date(maintenant).toISOString();
   const listees = new Set(sources.map((s) => s.nom.toLowerCase()));
   const ajoutees = criteres.entreprisesPlus
@@ -1876,14 +2294,13 @@ function premiereRecherche(etat) {
 }
 
 /** Lecteurs propres à une entreprise ou à une plateforme d'entreprise (les autres plateformes sont des API documentées). */
-const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "jibe", "successfactors", "smartrecruiters", "avature", "atlassian"]);
+const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "jibe", "successfactors", "smartrecruiters", "avature", "atlassian", "fiches"]);
 
-/** Sites pas encore lus (n°44) : ce qu'ils répondent, pour écrire leur lecteur ensuite. */
-const SONDES = [
-  ["Klarna (Deel)", "https://jobs.deel.com/klarna"],
-  ["Shopify (page carrières)", "https://www.shopify.com/careers/jobs"],
-  ["Shopify (Ashby)", "https://api.ashbyhq.com/posting-api/job-board/shopify"],
-];
+/**
+ * Sites pas encore lus : ce qu'ils répondent, pour écrire leur lecteur ensuite
+ * (n°44 : Klarna et Shopify, lus depuis la n°45 par le lecteur « fiches »).
+ */
+const SONDES = [];
 
 /**
  * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque
@@ -1896,6 +2313,7 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
   const cherches = noms.map((n) => n.toLowerCase());
   const choisies = sources.filter((s) => s.ats && lecteurs[s.ats] && (cherches.length ? cherches.some((n) => s.nom.toLowerCase().includes(n)) : s.grande || LECTEURS_A_ESSAYER.has(s.ats)));
   bilanRobots.clear();
+  oublierRythmes();
   const criteres = lireCriteres({});
   const utile = (titre) => familleDuPoste(couper(titre, 160), criteres) !== null;
   const taches = choisies.map((entree) => async () => {
@@ -1904,13 +2322,14 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
     try {
       const brutes = await Promise.race([
         // Workday : la première page suffit à vérifier l'accès, et un refus ne retient que 3 s.
-        lecteurs[entree.ats](entree, { recherches: ["marketing"], utile, pagesMax: 1, pauses429: [3000] }),
+        lecteurs[entree.ats](entree, { recherches: ["marketing"], utile, pagesMax: 1, pauses429: [3000], essai: true }),
         new Promise((_, rejeter) => {
           minuterie = setTimeout(() => rejeter(new ErreurSource(`trop long (plus de ${Math.round(delaiMs / 1000)} s)`)), delaiMs);
         }),
       ]);
-      const retenues = brutes.filter((b) => b?.titre && /^https:\/\//.test(String(b.url ?? "")) && familleDuPoste(couper(b.titre, 160), criteres));
-      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper((retenues[0] ?? brutes[0])?.titre ?? "", 60), secondes: Math.round((Date.now() - debut) / 1000) };
+      const retenues = brutes.filter((b) => b?.titre && adresseWeb(b.url) && familleDuPoste(couper(b.titre, 160), criteres));
+      const exemple = retenues[0] ?? brutes[0];
+      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper(exemple?.titre ?? "", 60), lieu: couper(exemple?.lieu ?? "", 50), fiches: brutes.fiches, secondes: Math.round((Date.now() - debut) / 1000) };
     } catch (e) {
       return { entree, erreur: e?.message ?? String(e), extrait: e?.extrait ? couper(e.extrait, 120) : "" };
     } finally {
@@ -1931,7 +2350,9 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
       continue;
     }
     bons += 1;
-    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »)` : ""}, ${r.secondes} s`);
+    // n°45 : le lieu de l'exemple (lu dans la page pour les sites sans API) et les fiches décrites.
+    const fiches = r.fiches ? `, fiches décrites : ${r.fiches.decrites}/${r.fiches.ouvertes}` : "";
+    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »${r.lieu ? ` · ${r.lieu}` : " · lieu inconnu"})` : ""}${fiches}, ${r.secondes} s`);
   }
   if (choisies.some((s) => s.ats === "workday")) journal(`  (Workday lu par ${curlAbsent || process.env.EMPLOIS_WORKDAY_TRANSPORT === "fetch" ? "fetch : curl absent" : "curl"})`);
   // robots.txt (n°44) : une ligne par site qui refuse, le compte des autres.
