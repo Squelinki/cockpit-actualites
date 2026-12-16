@@ -11,16 +11,22 @@
 // emplois-sources.json (et de celles ajoutées dans l'appli) par les accès
 // publics prévus pour afficher leurs offres (Greenhouse, Lever, Ashby,
 // SmartRecruiters, Workable, Recruitee, Workday, Eightfold, Jibe,
-// SuccessFactors, Oracle, Apple, Amazon, Google, Meta, TikTok, IBM, The Muse).
-// Une entreprise sans plateforme connue est cherchée sur chacune (découverte
-// gardée dans l'état).
+// SuccessFactors, Oracle, Avature, Apple, Amazon, Google, TikTok, IBM,
+// Atlassian, The Muse). Une entreprise sans plateforme connue est cherchée sur
+// chacune (découverte gardée dans l'état ; un tableau vide ne compte que faute
+// de mieux, n°44).
 //
-// « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des sites à
-// lecteur propre, pour le seul mot « marketing », sans rien écrire.
+// Règles des sites (n°44) : le robots.txt de chaque site carrières est lu et
+// respecté (voir verifierRobots) ; Meta, qui interdit toute collecte
+// automatique, n'est plus lue (alerte à créer dans l'appli).
+//
+// « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des grandes
+// entreprises, pour le seul mot « marketing », sans rien écrire, puis ce que
+// chaque robots.txt permet et quelques sondes (sites pas encore lus).
 //
 // Workday (n°42) : requêtes faites par curl (son pare-feu refuse le moteur
 // réseau de Node), une à la fois, avec le nom honnête du relais.
-// Oracle Recruiting Cloud (n°43) : Dell, parti de Workday.
+// Oracle Recruiting Cloud (n°43) : Dell, parti de Workday ; Uber (n°44).
 //
 // Garde toutes les offres marketing, ventes et proches (aucun tri caché :
 // seules les offres hors des pays choisis sont écartées, et comptées ; plus
@@ -41,8 +47,9 @@ const URL_FIRESTORE = process.env.RAPPELS_URL_FIRESTORE || "https://firestore.go
 export const INTERVALLE_MS = 6 * 3600_000;
 const DELAI_REQUETE_MS = 15_000;
 // n°43 : 18 minutes (14 avant) pour que la file Workday, une requête à la
-// fois, passe toutes ses entreprises ; le job GitHub a 30 minutes.
-const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 18 * 60_000;
+// fois, passe toutes ses entreprises. n°44 : 24 minutes (5 entreprises Workday
+// encore remises le 16/12, en 19 min 52 s) ; le job GitHub a 40 minutes.
+const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 24 * 60_000;
 const CONCURRENCE = 8;
 // n°43 : plus de limite de 6 000 offres. Ce plafond n'est qu'un garde-fou ;
 // la vraie limite est la place (20 lots de 850 Ko, environ 17 Mo), voir ranger().
@@ -51,6 +58,7 @@ const TAILLE_LOT = 850_000;
 export const MAX_LOTS = 20;
 const GARDER_SI_ECHEC_MS = 21 * 24 * 3600_000;
 const REDECOUVRIR_MS = 7 * 24 * 3600_000;
+const REVERIFIER_VIDE_MS = 24 * 3600_000;
 const RECENTS_MAX = 300;
 const NAVIGATEUR = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const UA_RELAIS = "cockpit-relais/1.0 (lecture des offres publiques)";
@@ -301,6 +309,7 @@ class ErreurSource extends Error {
  * méthode (une redirection ordinaire change un POST en GET, et la page répond 404).
  */
 async function demander(url, { methode = "GET", corps, formulaire, entetes = {}, brut = false, navigateur = false, garderMethode = false } = {}) {
+  await verifierRobots(url, async (adresse) => (await demander(adresse, { brut: true, navigateur })).texte);
   let reponse;
   let adresse = url;
   for (let saut = 0; ; saut += 1) {
@@ -331,13 +340,25 @@ async function demander(url, { methode = "GET", corps, formulaire, entetes = {},
       .catch(() => "");
     throw new ErreurSource(`HTTP ${reponse.status}`, reponse.status, extrait ?? "");
   }
-  if (brut) return { texte: await reponse.text(), reponse };
+  // n°44 : le délai court aussi pendant la lecture de la réponse (page de Google
+  // trop lente) : même message que pour une requête trop longue.
+  const tropLong = (e) => e?.name === "TimeoutError" || e?.name === "AbortError";
+  if (brut) {
+    try {
+      return { texte: await reponse.text(), reponse };
+    } catch (e) {
+      throw new ErreurSource(tropLong(e) ? "délai dépassé" : "réponse illisible");
+    }
+  }
   try {
     return await reponse.json();
-  } catch {
-    throw new ErreurSource("réponse illisible");
+  } catch (e) {
+    throw new ErreurSource(tropLong(e) ? "délai dépassé" : "réponse illisible");
   }
 }
+
+/** n°44 : liste lue en partie (temps écoulé, refus en cours de route) : les offres déjà trouvées de cette source restent. */
+const enPartie = (liste) => Object.assign(liste, { partielle: true });
 
 /**
  * Même requête JSON, faite par curl (Workday, n°42) : le pare-feu de Workday
@@ -345,7 +366,7 @@ async function demander(url, { methode = "GET", corps, formulaire, entetes = {},
  * rythme, et répond aux mêmes faites par curl depuis la même machine.
  * curl absent : erreur marquée `sansCurl` (on repasse alors par fetch).
  */
-function demanderCurl(url, { methode = "GET", corps, entetes = {}, navigateur = false } = {}) {
+function demanderCurl(url, { methode = "GET", corps, entetes = {}, navigateur = false, brut = false } = {}) {
   const args = ["-sS", "--compressed", "--max-time", String(Math.ceil(DELAI_REQUETE_MS / 1000)), "-X", methode, "-w", "\n%{http_code}", "-A", navigateur ? NAVIGATEUR : UA_RELAIS, "-H", "Accept: application/json"];
   if (corps) args.push("-H", "Content-Type: application/json", "--data-raw", JSON.stringify(corps));
   for (const [cle, valeur] of Object.entries(entetes)) args.push("-H", `${cle}: ${valeur}`);
@@ -362,6 +383,7 @@ function demanderCurl(url, { methode = "GET", corps, entetes = {}, navigateur = 
       const statut = Number(sortie.slice(fin + 1).trim());
       const texte = fin >= 0 ? sortie.slice(0, fin) : "";
       if (!Number.isInteger(statut) || statut < 200 || statut >= 300) return rejeter(new ErreurSource(`HTTP ${statut || "?"}`, statut || 0, couper(texte, 160)));
+      if (brut) return resoudre(texte);
       try {
         resoudre(JSON.parse(texte));
       } catch {
@@ -369,6 +391,102 @@ function demanderCurl(url, { methode = "GET", corps, entetes = {}, navigateur = 
       }
     });
   });
+}
+
+// ---------------------------------------------------------------------------
+// robots.txt (n°44)
+// ---------------------------------------------------------------------------
+// Les pages et adresses internes des sites carrières ne sont lues que si le
+// robots.txt du site le permet (RFC 9309 ; nom du relais « cockpit-relais »,
+// sinon le groupe « * »). Pas de contrôle pour les API publiques documentées
+// des plateformes d'offres, faites pour être lues par des programmes.
+// Le 16/12 : Meta interdit toute collecte automatique sans permission écrite
+// (avis en tête de son robots.txt), Google interdit les pages de résultats
+// numérotées (« page= »).
+const API_DOCUMENTEES = /(^|\.)(boards-api\.greenhouse\.io|api\.lever\.co|api\.eu\.lever\.co|api\.ashbyhq\.com|api\.smartrecruiters\.com|apply\.workable\.com|recruitee\.com|themuse\.com)$/i;
+const NOM_ROBOT = "cockpit-relais";
+const GARDER_ROBOTS_MS = 6 * 3600_000;
+
+/** Règles du robots.txt qui s'appliquent au relais (son groupe, sinon « * »). */
+export function reglesRobots(texte, nom = NOM_ROBOT) {
+  const groupes = [];
+  let courant = null;
+  let suiteDAgents = false;
+  for (const brute of String(texte ?? "").split(/\r?\n/)) {
+    const ligne = brute.replace(/#.*$/, "").trim();
+    const m = ligne.match(/^([A-Za-z-]+)\s*:\s*(.*)$/);
+    if (!m) continue;
+    const cle = m[1].toLowerCase();
+    const valeur = m[2].trim();
+    if (cle === "user-agent") {
+      if (!courant || !suiteDAgents) {
+        courant = { agents: [], regles: [] };
+        groupes.push(courant);
+      }
+      courant.agents.push(valeur.toLowerCase());
+      suiteDAgents = true;
+      continue;
+    }
+    suiteDAgents = false;
+    if ((cle === "allow" || cle === "disallow") && courant) courant.regles.push({ permis: cle === "allow", chemin: valeur });
+  }
+  const nommes = groupes.filter((g) => g.agents.includes(nom.toLowerCase()));
+  return (nommes.length ? nommes : groupes.filter((g) => g.agents.includes("*"))).flatMap((g) => g.regles);
+}
+
+/** La règle qui décide pour `chemin` (chemin + paramètres de l'adresse) ; null = rien ne l'interdit. */
+export function regleRobots(regles, chemin) {
+  let meilleure = null;
+  for (const r of regles) {
+    if (!r.chemin) continue;
+    const fin = r.chemin.endsWith("$");
+    const motif = new RegExp(`^${(fin ? r.chemin.slice(0, -1) : r.chemin).split("*").map(echapper).join(".*")}${fin ? "$" : ""}`);
+    if (!motif.test(chemin)) continue;
+    if (!meilleure || r.chemin.length > meilleure.chemin.length || (r.chemin.length === meilleure.chemin.length && r.permis)) meilleure = r;
+  }
+  return meilleure;
+}
+
+const robotsParSite = new Map();
+/** Ce que chaque robots.txt a répondu pendant ce passage (affiché par l'essai). */
+export const bilanRobots = new Map();
+export function oublierRobots() {
+  robotsParSite.clear();
+  bilanRobots.clear();
+}
+
+async function robotsDuSite(origine, lire) {
+  const connu = robotsParSite.get(origine);
+  if (connu && Date.now() - connu.le < GARDER_ROBOTS_MS) return connu.promesse;
+  const promesse = (async () => {
+    try {
+      return { regles: reglesRobots(await lire(`${origine}/robots.txt`)) };
+    } catch (e) {
+      // RFC 9309 : pas de robots.txt (4xx) = tout est permis ; serveur en panne ou injoignable = rien, pour cette fois.
+      if (e?.statut >= 400 && e?.statut < 500) return { regles: [], absent: true };
+      return { injoignable: true };
+    }
+  })();
+  robotsParSite.set(origine, { le: Date.now(), promesse });
+  return promesse;
+}
+
+/** Lève une erreur si le robots.txt du site interdit l'adresse (rien pour les API documentées). */
+async function verifierRobots(url, lire) {
+  const u = new URL(url);
+  if (API_DOCUMENTEES.test(u.hostname) || u.pathname === "/robots.txt") return;
+  const r = await robotsDuSite(u.origin, lire);
+  const chemin = `${u.pathname}${u.search}`;
+  if (r.injoignable) {
+    bilanRobots.set(u.host, "robots.txt injoignable : rien lu cette fois");
+    throw new ErreurSource("robots.txt du site injoignable", 0);
+  }
+  const regle = regleRobots(r.regles, chemin);
+  if (regle && !regle.permis) {
+    bilanRobots.set(u.host, `interdit (${regle.permis ? "Allow" : "Disallow"}: ${regle.chemin})`);
+    throw Object.assign(new ErreurSource("le site refuse les robots sur cette page (robots.txt)", 0), { robots: true });
+  }
+  if (!bilanRobots.has(u.host)) bilanRobots.set(u.host, r.absent ? "pas de robots.txt : permis" : "permis");
 }
 
 /** Plus grand tableau d'objets portant `cles` dans une réponse JSON (forme qui change d'une version à l'autre). */
@@ -429,6 +547,13 @@ let curlAbsent = false;
 async function transportWorkday(url, options) {
   if (!curlAbsent && process.env.EMPLOIS_WORKDAY_TRANSPORT !== "fetch") {
     try {
+      // robots.txt du site lu par le même chemin (curl), dans la même file ; curl absent : par fetch.
+      await verifierRobots(url, (adresse) =>
+        demanderCurl(adresse, { brut: true }).catch(async (e) => {
+          if (!e?.sansCurl) throw e;
+          return (await demander(adresse, { brut: true })).texte;
+        }),
+      );
       return await demanderCurl(url, options);
     } catch (e) {
       if (!e?.sansCurl) throw e;
@@ -453,8 +578,13 @@ function tourWorkday(appel) {
   return tour;
 }
 
+/** Pauses après un refus de Workday (HTTP 429) avant de réessayer. */
+function pausesWorkday() {
+  return (process.env.EMPLOIS_PAUSES_429_MS ?? "15000,30000,60000").split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+}
+
 async function demanderWorkday(url, options, pausesImposees = null) {
-  const pauses = pausesImposees ?? (process.env.EMPLOIS_PAUSES_429_MS ?? "15000,30000,60000").split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+  const pauses = pausesImposees ?? pausesWorkday();
   for (let essai = 0; ; essai += 1) {
     try {
       return await tourWorkday(() => transportWorkday(url, options));
@@ -465,12 +595,45 @@ async function demanderWorkday(url, options, pausesImposees = null) {
   }
 }
 
+// Eightfold (Microsoft, Netflix, Qualcomm) : une limite de requêtes commune à
+// tous ses sites (n°44 : HTTP 429 chez les trois, lus en même temps le 16/12) :
+// une entreprise à la fois (voir lireParVoies) et 2 s entre deux requêtes.
+let dernierEightfold = 0;
+async function demanderEightfold(url, options) {
+  const attente = dernierEightfold + nombreEnv("EMPLOIS_ECART_EIGHTFOLD_MS", 2000) - Date.now();
+  if (attente > 0) await PAUSE(attente);
+  try {
+    return await demander(url, options);
+  } finally {
+    dernierEightfold = Date.now();
+  }
+}
+const pause429Eightfold = () => nombreEnv("EMPLOIS_PAUSE_429_EIGHTFOLD_MS", 20_000);
+
 /** Ancienne recherche publique d'Eightfold (Netflix) : 10 offres par page. */
 async function eightfoldV2({ hote, domaine }, recherches) {
   const vus = new Map();
+  let coupee = false;
   for (const texte of recherches) {
+    let refus = 0;
     for (let start = 0; start < 300; start += 10) {
-      const json = await demander(`https://${hote}/api/apply/v2/jobs?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&start=${start}&num=10&sort_by=relevance`, { navigateur: true });
+      let json;
+      try {
+        json = await demanderEightfold(`https://${hote}/api/apply/v2/jobs?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&start=${start}&num=10&sort_by=relevance`, { navigateur: true });
+      } catch (e) {
+        // Trop de demandes (HTTP 429) : une pause, deux fois au plus, puis on garde ce qui est lu.
+        if (e.statut === 429 && refus < 2) {
+          refus += 1;
+          await PAUSE(pause429Eightfold());
+          start -= 10;
+          continue;
+        }
+        if (vus.size) {
+          coupee = true;
+          break;
+        }
+        throw e;
+      }
       const postes = Array.isArray(json?.positions) ? json.positions : null;
       if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
       for (const j of postes) {
@@ -490,10 +653,17 @@ async function eightfoldV2({ hote, domaine }, recherches) {
         });
       }
       if (postes.length < 10 || start + 10 >= (json.count ?? 0)) break;
-      await PAUSE(800);
     }
   }
-  return [...vus.values()];
+  return coupee ? enPartie([...vus.values()]) : [...vus.values()];
+}
+
+/** Numéro (« CX_… ») d'un site Oracle Recruiting Cloud, lu dans sa page publique. */
+async function numeroSiteOracle(hote, chemin) {
+  const { texte } = await demander(`https://${hote}/hcmUI/CandidateExperience/en/sites/${encodeURIComponent(chemin)}/jobs`, { brut: true, navigateur: true });
+  const m = texte.match(/siteNumber["'\s]*[:=]\s*["']?(CX_\d+)/i) ?? texte.match(/data-site-?number=["'](CX_\d+)/i) ?? texte.match(/\b(CX_\d+)\b/);
+  if (!m) throw new ErreurSource("numéro du site Oracle introuvable dans sa page", 0, couper(texteBrut(texte, 400), 160));
+  return m[1];
 }
 
 export const LECTEURS = {
@@ -660,17 +830,18 @@ export const LECTEURS = {
       }
       if (arret) break;
     }
-    return [...vus.values()];
+    return arret ? enPartie([...vus.values()]) : [...vus.values()];
   },
   async eightfold({ hote, domaine }, { recherches }) {
     const vus = new Map();
     let premiere = true;
+    let coupee = false;
     for (const texte of recherches) {
       let refus = 0;
       for (let start = 0; start < 300; start += 10) {
         let json;
         try {
-          json = await demander(`https://${hote}/api/pcsx/search?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&location=&start=${start}&sort_by=timestamp`);
+          json = await demanderEightfold(`https://${hote}/api/pcsx/search?domain=${encodeURIComponent(domaine)}&query=${encodeURIComponent(texte)}&location=&start=${start}&sort_by=timestamp`);
         } catch (e) {
           // Netflix et d'autres n'ouvrent pas la recherche récente (« pcsx ») : HTTP 403 ou 404.
           // Leur ancienne recherche publique (/api/apply/v2/jobs) rend les mêmes offres.
@@ -678,11 +849,14 @@ export const LECTEURS = {
           // Microsoft limite fort (HTTP 429) : une pause, puis on garde ce qui est lu.
           if (e.statut === 429 && refus < 2) {
             refus += 1;
-            await PAUSE(20_000);
+            await PAUSE(pause429Eightfold());
             start -= 10;
             continue;
           }
-          if (vus.size) break;
+          if (vus.size) {
+            coupee = true;
+            break;
+          }
           throw e;
         }
         premiere = false;
@@ -703,10 +877,9 @@ export const LECTEURS = {
           });
         }
         if (postes.length < 10 || start + 10 >= (json.data.count ?? 0)) break;
-        await PAUSE(1200);
       }
     }
-    return [...vus.values()];
+    return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
   async amazon(_entree, { recherches }) {
     const vus = new Map();
@@ -780,39 +953,59 @@ export const LECTEURS = {
     }
     return [...vus.values()];
   },
-  async google(_entree, { recherches }) {
+  async google(_entree, { recherches, pays = [] }) {
     // Page de résultats publique, sans API : liens d'offres seulement (titre tiré de l'adresse).
     // Depuis l'Europe (Cloud Shell), google.com montre d'abord sa page de choix
     // des cookies : le cookie que Google pose une fois ce choix fait (SOCS) la passe.
+    // n°44 : le robots.txt de Google interdit les pages de résultats numérotées
+    // (« page= ») : seulement la première page (20 offres, les plus récentes
+    // d'abord) de chaque recherche, une par mot, sans pays puis pour chacun des
+    // 6 premiers pays choisis (le pays de l'offre est alors connu). La liste est
+    // donc lue « en partie » : les offres déjà trouvées restent (21 jours).
     const vus = new Map();
     let recue = "";
+    let premiereErreur = null;
+    const lieux = [["", ""], ...pays.map((code) => [code, PAYS_GOOGLE[code]]).filter(([, nom]) => nom).slice(0, 6)];
     for (const texte of recherches) {
-      for (let page = 1; page <= 10; page += 1) {
-        const { texte: html, reponse } = await demander(`https://www.google.com/about/careers/applications/jobs/results?q=${encodeURIComponent(`"${texte}"`)}&page=${page}`, {
-          brut: true,
-          navigateur: true,
-          entetes: { Cookie: "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg" },
-        });
-        if (!recue) {
-          try {
-            const u = new URL(reponse?.url || "");
-            recue = `page reçue : ${u.host}${u.pathname} — ${couper(texteBrut(html), 100)}`;
-          } catch {
-            recue = couper(texteBrut(html), 140);
+      for (const [code, lieu] of lieux) {
+        let html;
+        try {
+          const r = await demander(`https://www.google.com/about/careers/applications/jobs/results?q=${encodeURIComponent(`"${texte}"`)}${lieu ? `&location=${encodeURIComponent(lieu)}` : ""}&sort_by=date`, {
+            brut: true,
+            navigateur: true,
+            entetes: { Cookie: "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg" },
+          });
+          html = r.texte;
+          if (!recue) {
+            try {
+              const u = new URL(r.reponse?.url || "");
+              recue = `page reçue : ${u.host}${u.pathname} — ${couper(texteBrut(html), 100)}`;
+            } catch {
+              recue = couper(texteBrut(html), 140);
+            }
           }
+        } catch (e) {
+          // Une recherche trop lente ou refusée n'arrête pas les autres.
+          if (e?.robots) throw e;
+          premiereErreur ??= e;
+          continue;
         }
-        let nouveaux = 0;
         for (const m of html.matchAll(/jobs\/results\/(\d{6,})-([a-z0-9-]+)/g)) {
-          if (vus.has(m[1])) continue;
-          nouveaux += 1;
+          const deja = vus.get(m[1]);
+          if (deja) {
+            if (code && !deja.pays) Object.assign(deja, { pays: code, lieu });
+            continue;
+          }
           const titre = m[2].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-          vus.set(m[1], { natif: m[1], titre, lieu: "", url: `https://www.google.com/about/careers/applications/jobs/results/${m[1]}-${m[2]}`, date: "", extrait: "" });
+          vus.set(m[1], { natif: m[1], titre, lieu, pays: code, url: `https://www.google.com/about/careers/applications/jobs/results/${m[1]}-${m[2]}`, date: "", extrait: "" });
         }
-        if (!nouveaux) break;
       }
     }
-    if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)", 0, recue);
-    return [...vus.values()];
+    if (!vus.size) {
+      if (premiereErreur) throw premiereErreur;
+      throw new ErreurSource("aucune offre lue (page changée ?)", 0, recue);
+    }
+    return enPartie([...vus.values()]);
   },
   async jibe({ hote, chemin = "" }) {
     // Sites carrières « Jibe » (Google Cloud) : Booking.com… Toutes les offres, page par page.
@@ -850,13 +1043,15 @@ export const LECTEURS = {
    * `site` : numéro du site (CX_1001 pour Dell), `chemin` : nom du site dans
    * l'adresse des offres (« careers »).
    */
-  async oracle({ hote, site, chemin }, { recherches, utile, limite = 0 }) {
+  async oracle({ hote, site, chemin, lien }, { recherches, utile, limite = 0 }) {
+    // n°44 (Uber) : numéro du site inconnu → lu dans la page du site.
+    const numero = site || (await numeroSiteOracle(hote, chemin));
     const vus = new Map();
     for (const texte of recherches) {
       let total = 0;
       for (let offset = 0; offset < 500; offset += 25) {
-        if (limite && vus.size && Date.now() > limite) return [...vus.values()];
-        const finder = `findReqs;siteNumber=${site},limit=25,offset=${offset},keyword=${encodeURIComponent(`"${texte}"`)},sortBy=POSTING_DATES_DESC`;
+        if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
+        const finder = `findReqs;siteNumber=${numero},limit=25,offset=${offset},keyword=${encodeURIComponent(`"${texte}"`)},sortBy=POSTING_DATES_DESC`;
         const json = await demander(`https://${hote}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=${finder}`, { navigateur: true });
         const bloc = Array.isArray(json?.items) ? json.items[0] : null;
         const postes = Array.isArray(bloc?.requisitionList) ? bloc.requisitionList : null;
@@ -874,7 +1069,7 @@ export const LECTEURS = {
             titre: j.Title,
             lieu,
             pays: /^[A-Za-z]{2}$/.test(String(j.PrimaryLocationCountry ?? "")) ? String(j.PrimaryLocationCountry).toUpperCase() : "",
-            url: `https://${hote}/hcmUI/CandidateExperience/en/sites/${chemin || site}/job/${encodeURIComponent(id)}`,
+            url: lien ? lien.replace("{id}", encodeURIComponent(id)) : `https://${hote}/hcmUI/CandidateExperience/en/sites/${chemin || numero}/job/${encodeURIComponent(id)}`,
             date: dateDe(j.PostedDate),
             extrait: texteBrut(j.ShortDescriptionStr ?? ""),
             teletravail: estTeletravail(j.WorkplaceType, lieu),
@@ -886,47 +1081,43 @@ export const LECTEURS = {
     }
     return [...vus.values()];
   },
-  async uber() {
-    // API de la page carrières d'Uber : toutes les offres (environ 800), 50 par page.
-    // n°43 : répond HTTP 404 depuis août 2026 (nouveau site jobs.uber.com) ;
-    // Uber n'est plus dans emplois-sources.json (alerte à créer dans l'appli).
-    // Gardé au cas où l'adresse reviendrait.
+  /**
+   * Avature (n°44 : Electronic Arts, parti de Workday) : le flux RSS public
+   * des offres (fait pour être lu par des programmes), toutes les offres,
+   * page par page. `chemin` : « en_US/careers/SearchJobs ».
+   */
+  async avature({ hote, chemin = "en_US/careers/SearchJobs" }, { limite = 0 } = {}) {
     const vus = new Map();
-    for (let page = 0; page < 40; page += 1) {
-      const json = await demander("https://www.uber.com/api/loadSearchJobsResults?localeCode=en", {
-        methode: "POST",
-        navigateur: true,
-        garderMethode: true,
-        entetes: { "x-csrf-token": "x", Origin: "https://www.uber.com", Referer: "https://www.uber.com/us/en/careers/list/" },
-        corps: { limit: 50, page, params: { department: [], lineOfBusinessName: [], location: [], programAndPlatform: [], team: [] } },
-      });
-      const postes = Array.isArray(json?.data?.results) ? json.data.results : null;
-      if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
+    let premiere = "";
+    for (let debut = 0, page = 0; page < 30; page += 1) {
+      if (limite && vus.size && Date.now() > limite) return enPartie([...vus.values()]);
+      const { texte } = await demander(`https://${hote}/${chemin}/feed/?jobRecordsPerPage=100&jobOffset=${debut}`, { brut: true, navigateur: true });
+      premiere ||= texte;
+      const items = texte.split(/<item[\s>]/i).slice(1);
       let nouveaux = 0;
-      for (const j of postes) {
-        const id = String(j?.id ?? "");
-        if (!id || vus.has(id)) continue;
+      for (const item of items) {
+        const champ = (nom) => decoderEntites((item.match(new RegExp(`<${nom}[^>]*>([\\s\\S]*?)</${nom}>`, "i"))?.[1] ?? "").replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, "")).trim();
+        const url = champ("link") || champ("guid");
+        if (!/^https:\/\//.test(url)) continue;
+        const id = url.match(/\/(\d{4,})\/?(?:[?#].*)?$/)?.[1] ?? url;
+        if (vus.has(id)) continue;
         nouveaux += 1;
-        const lieux = [j.location, ...(Array.isArray(j.allLocations) ? j.allLocations : [])]
-          .filter(Boolean)
-          .map((l) => [l.city, l.region, l.countryName].filter(Boolean).join(", "))
-          .filter((v, i, t) => v && t.indexOf(v) === i);
+        const description = champ("description");
+        const lieu = texteBrut(description, 400).match(/\b(?:Locations?|Work Location|Lieu)\s*[:\-]\s*([^·|\n]{2,80})/i)?.[1]?.trim() ?? "";
         vus.set(id, {
           natif: id,
-          titre: j.title,
-          lieu: lieux.join(" · "),
-          pays: ISO3[String(j.location?.country ?? "").toUpperCase()] ?? "",
-          url: `https://www.uber.com/global/en/careers/list/${encodeURIComponent(id)}/`,
-          date: dateDe(j.creationDate ?? j.updatedDate),
-          extrait: texteBrut(String(j.description ?? "").replace(/[*#_]+/g, "")),
-          contrat: contratDuPoste("", j.timeType),
-          equipe: [j.department, j.team].filter(Boolean).join(" · "),
+          titre: champ("title").replace(/^[A-Z]{0,5}\d{5,}\s*[-–:]?\s*/, ""),
+          lieu,
+          url,
+          date: dateDe(champ("pubDate")),
+          extrait: texteBrut(description),
         });
       }
-      const total = Number(json.data.totalResults?.low ?? json.data.totalResults ?? 0);
-      if (!nouveaux || postes.length < 50 || (total && vus.size >= total)) break;
-      await PAUSE(300);
+      // Pas de page suivante (ou paramètre de page ignoré) : la même page revient, rien de nouveau.
+      if (!nouveaux) break;
+      debut += items.length;
     }
+    if (!vus.size) throw new ErreurSource("flux sans offre (adresse changée ?)", 0, couper(premiere, 160));
     return [...vus.values()];
   },
   async tiktok(_entree, { recherches }) {
@@ -1015,69 +1206,29 @@ export const LECTEURS = {
     }
     return [...vus.values()];
   },
-  async meta() {
-    // metacareers.com : la page de recherche donne un jeton anonyme (LSD) ; une seule requête
-    // GraphQL rend toutes les offres. Son numéro (doc_id) change avec les versions du site :
-    // on le cherche dans la page, puis dans ses scripts.
-    const { texte: page } = await demander("https://www.metacareers.com/jobsearch/", { brut: true, navigateur: true });
-    const versOffres = (liste) =>
-      liste
-        .filter((j) => j && j.id && j.title)
-        .map((j) => ({
+  /**
+   * Atlassian (n°44) : la liste publique que lit sa page carrières
+   * (www.atlassian.com/company/careers/all-jobs), toutes les offres d'un coup.
+   */
+  async atlassian() {
+    const json = await demander("https://www.atlassian.com/endpoint/careers/listings", { navigateur: true });
+    const liste = Array.isArray(json) ? json : trouverListe(json, ["id", "title"]);
+    if (!liste) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
+    return liste
+      .filter((j) => j && j.id && j.title)
+      .map((j) => {
+        const lieux = (Array.isArray(j.locations) ? j.locations : [j.locations ?? j.location]).map((l) => (typeof l === "string" ? l : l?.name ?? "")).filter(Boolean);
+        return {
           natif: String(j.id),
-          titre: decoderEntites(j.title),
-          lieu: (Array.isArray(j.locations) ? j.locations : []).map((l) => (typeof l === "string" ? l : l?.name ?? "")).filter(Boolean).join(" · "),
-          url: `https://www.metacareers.com/jobs/${encodeURIComponent(String(j.id))}/`,
-          date: "",
-          extrait: "",
-          equipe: [...(Array.isArray(j.teams) ? j.teams : []), ...(Array.isArray(j.sub_teams) ? j.sub_teams : [])].filter((t) => typeof t === "string").slice(0, 3).join(", "),
-        }));
-    // 1. Offres déjà dans la page (requête préchargée par le serveur).
-    const dansLaPage = [];
-    for (const m of page.matchAll(/\{"id":"\d{6,}","title":"/g)) {
-      const o = objetJsonA(page, m.index);
-      if (o) dansLaPage.push(o);
-    }
-    if (dansLaPage.length >= 20) return versOffres(dansLaPage);
-    // 2. Jeton anonyme et numéro de la requête.
-    const lsd = page.match(/"LSD",\[\],\{"token":"([^"]+)"/)?.[1] ?? page.match(/name="lsd" value="([^"]+)"/)?.[1];
-    if (!lsd) throw new ErreurSource("jeton LSD absent de la page");
-    let docId = null;
-    let variables = null;
-    const prechargee = page.match(/"queryID":"(\d+)","variables":(\{)(?:(?!"queryID")[^]){0,3000}?CareersJobSearchResults\w*Query/);
-    if (prechargee) {
-      docId = prechargee[1];
-      variables = objetJsonA(page, prechargee.index + prechargee[0].indexOf('"variables":') + 12);
-    }
-    docId ??= page.match(/CareersJobSearchResults(?:Data)?Query[^]{0,400}?"queryID":"(\d+)"/)?.[1] ?? null;
-    if (!docId) {
-      const scripts = [...new Set([...page.matchAll(/src="(https:\/\/static\.[a-z]+\.fbcdn\.net\/rsrc\.php\/[^"]+\.js[^"]*)"/g)].map((m) => decoderEntites(m[1])))];
-      for (const adresse of scripts.slice(0, 60)) {
-        const { texte: code } = await demander(adresse, { brut: true, navigateur: true }).catch(() => ({ texte: "" }));
-        docId = code.match(/"CareersJobSearchResults(?:Data)?Query_facebookRelayOperation",\[\],\(function\([^)]*\)\{[a-z]\.exports="(\d+)"/)?.[1] ?? null;
-        if (docId) break;
-      }
-    }
-    if (!docId) throw new ErreurSource("numéro de requête (doc_id) introuvable");
-    variables ??= {
-      search_input: { q: null, divisions: [], offices: [], roles: [], leadership_levels: [], saved_jobs: [], saved_searches: [], sub_teams: [], teams: [], is_leadership: false, is_remote_only: false, sort_by_new: true, results_per_page: null },
-    };
-    const { texte: brut } = await demander("https://www.metacareers.com/graphql", {
-      methode: "POST",
-      brut: true,
-      navigateur: true,
-      entetes: { "X-FB-LSD": lsd, "X-FB-Friendly-Name": "CareersJobSearchResultsDataQuery", Origin: "https://www.metacareers.com", Referer: "https://www.metacareers.com/jobsearch/" },
-      formulaire: { lsd, __a: "1", __user: "0", fb_api_caller_class: "RelayModern", fb_api_req_friendly_name: "CareersJobSearchResultsDataQuery", variables: JSON.stringify(variables), doc_id: docId, server_timestamps: "true" },
-    });
-    let json;
-    try {
-      json = JSON.parse(brut.replace(/^for \(;;\);/, "").split("\n")[0]);
-    } catch {
-      throw new ErreurSource("réponse illisible", 0, couper(brut, 160));
-    }
-    const liste = trouverListe(json?.data, ["id", "title"]);
-    if (!liste?.length) throw new ErreurSource(json?.errors?.length ? `requête refusée (${couper(json.errors[0]?.message ?? "", 60)})` : "aucune offre dans la réponse", 0, couper(brut, 160));
-    return versOffres(liste);
+          titre: decoderEntites(String(j.title)),
+          lieu: lieux.join(" · "),
+          url: `https://www.atlassian.com/company/careers/details/${encodeURIComponent(String(j.id))}`,
+          date: dateDe(j.portalJobPost?.updatedDate ?? j.updatedDate ?? j.postedDate),
+          extrait: texteBrut(j.overview ?? j.description ?? ""),
+          equipe: typeof j.category === "string" ? j.category : "",
+          teletravail: lieux.some((l) => /remote/i.test(l)),
+        };
+      });
   },
   async successfactors({ hote, locale = "en_US" }, { recherches }) {
     // Sites carrières SAP SuccessFactors (pages /search/, 25 lignes par page, chaque offre affichée deux fois).
@@ -1152,6 +1303,9 @@ function recherchesPour(entree, motsPlus) {
 // ---------------------------------------------------------------------------
 // Critères (déposés par l'appli)
 // ---------------------------------------------------------------------------
+
+/** Noms de pays compris par la recherche de Google Careers (paramètre location). */
+const PAYS_GOOGLE = { FR: "France", GB: "United Kingdom", IE: "Ireland", US: "United States", CA: "Canada", CH: "Switzerland", NL: "Netherlands", BE: "Belgium", LU: "Luxembourg", DE: "Germany", ES: "Spain", IT: "Italy", PT: "Portugal", SE: "Sweden", DK: "Denmark", NO: "Norway", FI: "Finland", AT: "Austria", SG: "Singapore", HK: "Hong Kong", JP: "Japan", AU: "Australia", AE: "United Arab Emirates" };
 
 export const PAYS_DEFAUT = ["FR", "GB", "IE", "US", "CA", "CH", "NL", "BE", "LU", "DE", "ES", "IT", "PT", "SE", "DK", "NO", "FI", "AT", "SG", "HK", "JP", "AU", "AE"];
 
@@ -1267,21 +1421,25 @@ function cleDoublon(o) {
 
 /**
  * Fusion avec la lecture précédente : une offre déjà vue garde sa date de
- * découverte ; une source en échec garde ses offres (21 jours au plus) ; une
- * source lue sans l'offre = offre fermée, retirée.
+ * découverte ; une source en échec, remise ou lue en partie garde ses offres
+ * (21 jours au plus après la dernière fois qu'elles ont été vues) ; une source
+ * lue en entier sans l'offre = offre fermée, retirée.
+ * n°44 : `w` = dernier jour où l'offre a été vue (avant : la date de découverte
+ * comptait, et une offre de la première recherche, sans date, restait toujours).
  */
 export function fusionner(nouvelles, precedentes, sourcesEnEchec, maintenant = Date.now()) {
+  const aujourdhui = new Date(maintenant).toISOString().slice(0, 10);
   const avant = new Map(precedentes.map((o) => [o.i, o]));
   const resultat = new Map();
   for (const o of nouvelles) {
     const ancienne = avant.get(o.i);
-    resultat.set(o.i, ancienne ? { ...o, v: typeof ancienne.v === "string" ? ancienne.v : o.v } : o);
+    resultat.set(o.i, { ...o, ...(ancienne ? { v: typeof ancienne.v === "string" ? ancienne.v : o.v } : {}), w: aujourdhui });
   }
   for (const o of precedentes) {
     if (resultat.has(o.i) || !sourcesEnEchec.has(o.s)) continue;
-    const vu = Date.parse(o.v ?? "");
+    const vu = Date.parse(o.w || o.v || "");
     if (Number.isFinite(vu) && maintenant - vu > GARDER_SI_ECHEC_MS) continue;
-    resultat.set(o.i, o);
+    resultat.set(o.i, Number.isFinite(vu) ? o : { ...o, w: aujourdhui });
   }
   // Doublons entre sources : la source propre à l'entreprise d'abord (The Muse en dernier).
   const parCle = new Map();
@@ -1402,32 +1560,59 @@ async function parLots(taches, n, limite) {
 
 /**
  * Les entreprises Workday passent l'une après l'autre dans leur propre file
- * (leurs serveurs refusent les rafales), en parallèle des autres sources ; le
- * point de départ tourne à chaque recherche, pour que celles qu'un manque de
- * temps aurait laissées de côté passent en premier la fois suivante.
+ * (leurs serveurs refusent les rafales), en parallèle des autres sources.
+ * n°44 : d'abord celles lues il y a le plus longtemps (`lectures` : nom → date
+ * de la dernière lecture réussie ; jamais lue = en tête). Avant, le point de
+ * départ ne tournait que d'un cran par recherche : les 5 entreprises remises le
+ * 16/12 l'auraient encore été aux recherches suivantes. Et une entreprise
+ * refusée (HTTP 429) sans rien de lu (`reprendre`) repasse une fois en fin de
+ * file s'il reste du temps, au lieu de retenir toute la file sur place.
  */
-async function lireParVoies(entrees, taches, n, limite, maintenant = Date.now()) {
+async function lireParVoies(entrees, taches, n, limite, lectures = {}) {
   const workday = [];
+  const eightfold = [];
   const autres = [];
-  entrees.forEach((entree, i) => (entree.ats === "workday" ? workday : autres).push(i));
-  const decalage = workday.length ? Math.floor(maintenant / INTERVALLE_MS) % workday.length : 0;
-  const tournee = [...workday.slice(decalage), ...workday.slice(0, decalage)];
-  const [lus, lusWorkday] = await Promise.all([
-    parLots(autres.map((i) => taches[i]), Math.max(1, n - (tournee.length ? 1 : 0)), limite),
-    parLots(tournee.map((i) => taches[i]), 1, limite),
+  entrees.forEach((entree, i) => (entree.ats === "workday" ? workday : entree.ats === "eightfold" ? eightfold : autres).push(i));
+  const date = (i) => {
+    const t = Date.parse(lectures?.[entrees[i].nom] ?? "");
+    return Number.isFinite(t) ? t : -Infinity;
+  };
+  const file = workday.slice().sort((a, b) => date(a) - date(b) || a - b);
+  const voieWorkday = async () => {
+    const lus = await parLots(file.map((i) => taches[i]), 1, limite);
+    const aReprendre = file.map((_, k) => k).filter((k) => lus[k]?.reprendre);
+    if (aReprendre.length) {
+      const relus = await parLots(aReprendre.map((k) => () => taches[file[k]]({ reprise: true })), 1, limite);
+      aReprendre.forEach((k, j) => {
+        if (relus[j] && !relus[j].horsDelai) lus[k] = relus[j];
+      });
+    }
+    return lus;
+  };
+  // Eightfold (n°44) : sa propre file aussi, une entreprise à la fois.
+  const voies = (file.length ? 1 : 0) + (eightfold.length ? 1 : 0);
+  const [lus, lusWorkday, lusEightfold] = await Promise.all([
+    parLots(autres.map((i) => taches[i]), Math.max(1, n - voies), limite),
+    voieWorkday(),
+    parLots(eightfold.map((i) => taches[i]), 1, limite),
   ]);
   const resultats = new Array(taches.length);
   autres.forEach((i, k) => (resultats[i] = lus[k]));
-  tournee.forEach((i, k) => (resultats[i] = lusWorkday[k]));
+  file.forEach((i, k) => (resultats[i] = lusWorkday[k]));
+  eightfold.forEach((i, k) => (resultats[i] = lusEightfold[k]));
   return resultats;
 }
 
 /**
- * Lit toutes les sources. `decouvertes` : { nom: { ats, slug, le } | { introuvable: le } }
- * (plateforme trouvée pour une entreprise sans plateforme connue).
+ * Lit toutes les sources. `decouvertes` : { nom: { ats, slug, le, vide? } | { introuvable: le } }
+ * (plateforme trouvée pour une entreprise sans plateforme connue ; `vide` : date
+ * à laquelle son tableau d'offres a été vu vide). `lectures` : { nom: date de la
+ * dernière lecture réussie } (ordre de la file Workday, date montrée dans l'appli
+ * pour une source remise ou en échec).
  */
-export async function chercherOffres({ criteres, decouvertes = {}, maintenant = Date.now(), sources = lireSources(), lecteurs = LECTEURS }) {
+export async function chercherOffres({ criteres, decouvertes = {}, lectures = {}, maintenant = Date.now(), sources = lireSources(), lecteurs = LECTEURS }) {
   const limite = Date.now() + BUDGET_MS;
+  const iso = new Date(maintenant).toISOString();
   const listees = new Set(sources.map((s) => s.nom.toLowerCase()));
   const ajoutees = criteres.entreprisesPlus
     .filter((nom) => !listees.has(nom.toLowerCase()))
@@ -1435,71 +1620,105 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
   const entrees = [...sources, ...ajoutees];
   const nouvellesDecouvertes = { ...decouvertes };
   const utile = (titre) => familleDuPoste(couper(titre, 160), criteres) !== null;
-  const taches = entrees.map((entree) => async () => {
-    const options = { recherches: recherchesPour(entree, criteres.motsPlus), utile, limite };
+  const pauses = pausesWorkday();
+  const taches = entrees.map((entree) => async ({ reprise = false } = {}) => {
+    const options = { recherches: recherchesPour(entree, criteres.motsPlus), utile, limite, pays: criteres.tousPays ? [] : criteres.pays };
+    // Workday (n°44) : une seule courte pause au premier passage ; les suivantes lors de la reprise en fin de file.
+    if (entree.ats === "workday") options.pauses429 = reprise ? pauses.slice(1) : pauses.slice(0, 1);
     // Plateforme connue.
     if (entree.ats) {
       try {
         const brutes = await lecteurs[entree.ats](entree, options);
         return { entree, source: `${entree.ats}:${entree.nom}`, brutes };
       } catch (e) {
-        return { entree, source: `${entree.ats}:${entree.nom}`, erreur: e?.message ?? "erreur" };
+        return { entree, source: `${entree.ats}:${entree.nom}`, erreur: e?.message ?? "erreur", statut: e?.statut ?? 0, reprendre: entree.ats === "workday" && e?.statut === 429 && !reprise };
       }
     }
+    const trouvee = ({ ats, slug, brutes }) => {
+      nouvellesDecouvertes[entree.nom] = { ats, slug, le: decouvertes[entree.nom]?.slug === slug && decouvertes[entree.nom]?.ats === ats ? decouvertes[entree.nom].le ?? iso : iso, ...(brutes.length ? {} : { vide: iso }) };
+      return { entree, source: `${ats}:${slug}`, brutes };
+    };
     // Plateforme découverte lors d'une recherche précédente.
     const connue = decouvertes[entree.nom];
+    let vide = null;
     if (connue?.ats && connue?.slug) {
       try {
         const brutes = await lecteurs[connue.ats]({ ...entree, slug: connue.slug }, options);
-        return { entree, source: `${connue.ats}:${connue.slug}`, brutes };
+        // n°44 : un tableau d'offres vide (entreprise passée sur une autre
+        // plateforme : Spotify, Shopify… « 0 offre sur 0 » le 16/12) fait
+        // chercher ailleurs, une fois par jour au plus.
+        const vuVide = Date.parse(connue.vide ?? "");
+        if (brutes.length || (Number.isFinite(vuVide) && maintenant - vuVide < REVERIFIER_VIDE_MS)) return { entree, source: `${connue.ats}:${connue.slug}`, brutes };
+        vide = { ats: connue.ats, slug: connue.slug, brutes };
       } catch (e) {
-        if (e?.statut !== 404) return { entree, source: `${connue.ats}:${connue.slug}`, erreur: e?.message ?? "erreur" };
+        if (e?.statut !== 404) return { entree, source: `${connue.ats}:${connue.slug}`, erreur: e?.message ?? "erreur", statut: e?.statut ?? 0 };
         delete nouvellesDecouvertes[entree.nom];
       }
     } else if (connue?.introuvable && maintenant - Date.parse(connue.introuvable) < REDECOUVRIR_MS) {
       return { entree, introuvable: true };
     }
-    // Découverte : chaque plateforme, chaque identifiant plausible.
+    // Découverte : chaque plateforme, chaque identifiant plausible ; le tableau
+    // le plus fourni gagne (n°44 : ServiceNow trouvée sur un tableau de 2 offres,
+    // la vraie en a des centaines ailleurs), un tableau vide faute de mieux.
+    const dejaVu = vide && `${vide.ats}:${vide.slug}`;
+    let meilleur = null;
     for (const slug of entree.slugs ?? []) {
       for (const ats of PLATEFORMES_AUTO) {
-        if (Date.now() > limite) return { horsDelai: true, entree };
+        if (`${ats}:${slug}` === dejaVu) continue;
+        if (Date.now() > limite) {
+          const repli = meilleur ?? vide;
+          return repli ? trouvee(repli) : { horsDelai: true, entree };
+        }
         try {
           const brutes = await lecteurs[ats]({ ...entree, slug }, options);
-          nouvellesDecouvertes[entree.nom] = { ats, slug, le: new Date(maintenant).toISOString() };
-          return { entree, source: `${ats}:${slug}`, brutes };
+          if (brutes.length > (meilleur?.brutes.length ?? 0)) meilleur = { ats, slug, brutes };
+          else if (!brutes.length) vide ??= { ats, slug, brutes };
         } catch {
           // Pas sur cette plateforme : la suivante.
         }
       }
     }
-    nouvellesDecouvertes[entree.nom] = { introuvable: new Date(maintenant).toISOString() };
+    if (meilleur || vide) return trouvee(meilleur ?? vide);
+    nouvellesDecouvertes[entree.nom] = { introuvable: iso };
     return { entree, introuvable: true };
   });
-  const resultats = await lireParVoies(entrees, taches, CONCURRENCE, limite, maintenant);
+  const resultats = await lireParVoies(entrees, taches, CONCURRENCE, limite, lectures);
   const offres = [];
   const bilanSources = [];
   const enEchec = new Set();
+  const nouvellesLectures = {};
   let horsPays = 0;
   let horsDelai = 0;
+  let partielles = 0;
   for (let i = 0; i < resultats.length; i += 1) {
     const r = resultats[i] ?? { horsDelai: true };
     const entree = r.entree ?? entrees[i];
+    const grande = entree.grande ? { grande: true } : {};
+    const derniere = typeof lectures?.[entree.nom] === "string" ? lectures[entree.nom] : "";
+    if (derniere) nouvellesLectures[entree.nom] = derniere;
+    const luLe = derniere ? { luLe: derniere } : {};
     if (r.horsDelai) {
       horsDelai += 1;
-      bilanSources.push({ nom: entree.nom, etat: "attente", ...(entree.grande ? { grande: true } : {}) });
+      bilanSources.push({ nom: entree.nom, etat: "attente", ...grande, ...luLe });
       const connue = decouvertes[entree.nom];
       enEchec.add(entree.ats ? `${entree.ats}:${entree.nom}` : connue?.ats ? `${connue.ats}:${connue.slug}` : "");
       continue;
     }
     if (r.introuvable) {
-      bilanSources.push({ nom: entree.nom, etat: "introuvable", ajoutee: entree.ajoutee === true, ...(entree.grande ? { grande: true } : {}) });
+      bilanSources.push({ nom: entree.nom, etat: "introuvable", ajoutee: entree.ajoutee === true, ...grande });
       continue;
     }
     if (r.erreur) {
       enEchec.add(r.source);
-      bilanSources.push({ nom: entree.nom, etat: "echec", erreur: couper(r.erreur, 80), plateforme: r.source.split(":")[0], ...(entree.grande ? { grande: true } : {}) });
+      bilanSources.push({ nom: entree.nom, etat: "echec", erreur: couper(r.erreur, 80), ...(r.statut ? { statut: r.statut } : {}), plateforme: r.source.split(":")[0], ...grande, ...luLe });
       continue;
     }
+    // Lue en partie (n°44) : ses offres déjà trouvées et pas relues cette fois restent (avant, elles étaient retirées).
+    if (r.brutes.partielle) {
+      enEchec.add(r.source);
+      partielles += 1;
+    }
+    nouvellesLectures[entree.nom] = iso;
     let gardees = 0;
     for (const brute of r.brutes) {
       const o = normaliserOffre(brute, entree, r.source, criteres, maintenant);
@@ -1511,9 +1730,23 @@ export async function chercherOffres({ criteres, decouvertes = {}, maintenant = 
       offres.push(o);
       gardees += 1;
     }
-    bilanSources.push({ nom: entree.nom, etat: "ok", lues: r.brutes.length, gardees, plateforme: r.source.split(":")[0], ajoutee: entree.ajoutee === true, ...(entree.grande ? { grande: true } : {}) });
+    bilanSources.push({ nom: entree.nom, etat: "ok", lues: r.brutes.length, gardees, ...(r.brutes.partielle ? { partielle: true } : {}), plateforme: r.source.split(":")[0], ajoutee: entree.ajoutee === true, ...grande });
   }
-  return { offres, bilanSources, enEchec, horsPays, horsDelai, decouvertes: nouvellesDecouvertes };
+  return { offres, bilanSources, enEchec, horsPays, horsDelai, partielles, decouvertes: nouvellesDecouvertes, lectures: nouvellesLectures };
+}
+
+/**
+ * Dates de dernière lecture réussie (n°44). Un état d'avant la n°44 n'en a
+ * pas : les sources lues lors de sa dernière recherche le furent ce jour-là,
+ * les autres (remises, en échec) passent donc en tête de la file Workday.
+ */
+export function lireLectures(etat) {
+  const lectures = lireJson(etat?.lectures, null);
+  if (lectures && typeof lectures === "object" && !Array.isArray(lectures)) return lectures;
+  const derniere = typeof etat?.derniereRecherche === "string" ? etat.derniereRecherche : "";
+  if (!derniere) return {};
+  const bilan = lireJson(etat?.sources, []);
+  return Object.fromEntries((Array.isArray(bilan) ? bilan : []).filter((x) => x?.etat === "ok" && typeof x.nom === "string").map((x) => [x.nom, derniere]));
 }
 
 // ---------------------------------------------------------------------------
@@ -1597,7 +1830,8 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
   for (const espace of aFaire) {
     const debut = Date.now();
     const decouvertes = lireJson(espace.etat.decouvertes, {});
-    const lu = await chercherOffres({ criteres: espace.criteres, decouvertes, maintenant, lecteurs, ...(sources ? { sources } : {}) });
+    const lectures = lireLectures(espace.etat);
+    const lu = await chercherOffres({ criteres: espace.criteres, decouvertes, lectures, maintenant, lecteurs, ...(sources ? { sources } : {}) });
     const precedentes = await lireOffresPrecedentes(jeton, projet, espace.uid, espace.etat.lots);
     const fusion = fusionner(lu.offres, precedentes, lu.enEchec, maintenant);
     const aujourdhui = new Date(maintenant).toISOString().slice(0, 10);
@@ -1625,12 +1859,13 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
       lots: lots.length,
       sources: JSON.stringify(lu.bilanSources),
       decouvertes: JSON.stringify(lu.decouvertes),
+      lectures: JSON.stringify(lu.lectures),
       recents: JSON.stringify(recents(offresEcrites.filter((o) => o.v), lireJson(espace.etat.recents, []), maintenant)),
     });
     journal(
       `Offres d'emploi : ${offresEcrites.length} gardées (${nouvelles} nouvelles, ${lu.horsPays} hors des pays choisis` +
         `${retirees ? `, ${retirees} sans place` : ""}${raccourcis ? `, ${raccourcis} extraits raccourcis` : ""}), ${ok}/${lu.bilanSources.length} sources lues` +
-        `${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}, ${lots.length} lots, en ${Math.round((Date.now() - debut) / 1000)} s.`,
+        `${lu.partielles ? `, ${lu.partielles} lues en partie` : ""}${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}, ${lots.length} lots, en ${Math.round((Date.now() - debut) / 1000)} s.`,
     );
   }
   return { cherche: aFaire.length };
@@ -1641,17 +1876,26 @@ function premiereRecherche(etat) {
 }
 
 /** Lecteurs propres à une entreprise ou à une plateforme d'entreprise (les autres plateformes sont des API documentées). */
-const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "meta", "jibe", "successfactors", "smartrecruiters"]);
+const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "jibe", "successfactors", "smartrecruiters", "avature", "atlassian"]);
+
+/** Sites pas encore lus (n°44) : ce qu'ils répondent, pour écrire leur lecteur ensuite. */
+const SONDES = [
+  ["Klarna (Deel)", "https://jobs.deel.com/klarna"],
+  ["Shopify (page carrières)", "https://www.shopify.com/careers/jobs"],
+  ["Shopify (Ashby)", "https://api.ashbyhq.com/posting-api/job-board/shopify"],
+];
 
 /**
- * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque site
- * carrières à lecteur propre, lu pour le seul mot « marketing » (Workday : sa
- * première page seulement, pour que les 16 passent dans le temps). Rien n'est
- * écrit dans la base ; le résultat ne s'affiche que dans le terminal.
+ * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque
+ * grande entreprise et chaque site carrières à lecteur propre, lu pour le seul
+ * mot « marketing » (Workday : sa première page seulement, pour que tous
+ * passent dans le temps), puis ce que chaque robots.txt permet et les sondes.
+ * Rien n'est écrit dans la base ; le résultat ne s'affiche que dans le terminal.
  */
-export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000 } = {}) {
+export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000, sondes = noms.length ? [] : SONDES } = {}) {
   const cherches = noms.map((n) => n.toLowerCase());
-  const choisies = sources.filter((s) => s.ats && lecteurs[s.ats] && (cherches.length ? cherches.some((n) => s.nom.toLowerCase().includes(n)) : LECTEURS_A_ESSAYER.has(s.ats)));
+  const choisies = sources.filter((s) => s.ats && lecteurs[s.ats] && (cherches.length ? cherches.some((n) => s.nom.toLowerCase().includes(n)) : s.grande || LECTEURS_A_ESSAYER.has(s.ats)));
+  bilanRobots.clear();
   const criteres = lireCriteres({});
   const utile = (titre) => familleDuPoste(couper(titre, 160), criteres) !== null;
   const taches = choisies.map((entree) => async () => {
@@ -1690,6 +1934,20 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
     journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »)` : ""}, ${r.secondes} s`);
   }
   if (choisies.some((s) => s.ats === "workday")) journal(`  (Workday lu par ${curlAbsent || process.env.EMPLOIS_WORKDAY_TRANSPORT === "fetch" ? "fetch : curl absent" : "curl"})`);
+  // robots.txt (n°44) : une ligne par site qui refuse, le compte des autres.
+  const refus = [...bilanRobots.entries()].filter(([, etat]) => !etat.endsWith("permis"));
+  const permis = bilanRobots.size - refus.length;
+  if (bilanRobots.size) journal(`  robots.txt : ${permis} site${permis > 1 ? "s" : ""} permet${permis > 1 ? "tent" : ""} la lecture${refus.length ? "" : ", aucun ne la refuse"}.`);
+  for (const [hote, etat] of refus) journal(`  ⛔ ${hote} : ${etat}`);
+  for (const [nom, adresse] of sondes) {
+    try {
+      const { texte, reponse } = await demander(adresse, { brut: true, navigateur: true });
+      const liens = (texte.match(/job-details\/[0-9a-f-]{36}|\/careers\/[a-z0-9-]+_[0-9a-f-]{36}|"jobUrl"/gi) ?? []).length;
+      journal(`  · sonde ${nom} : HTTP ${reponse?.status ?? "?"}, ${reponse?.headers?.get?.("content-type") ?? "?"}, ${texte.length} caractères, ${liens} liens d'offres — début : ${couper(texteBrut(texte, 300), 120)}`);
+    } catch (e) {
+      journal(`  · sonde ${nom} : ${e?.message ?? e}${e?.extrait ? ` — réponse : ${couper(e.extrait, 100)}` : ""}`);
+    }
+  }
   journal(`Sites carrières essayés : ${bons}/${choisies.length} lus.`);
   return { bons, total: choisies.length };
 }
