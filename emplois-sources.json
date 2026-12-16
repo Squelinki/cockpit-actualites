@@ -713,13 +713,6 @@
    "grande": true
   },
   {
-   "nom": "ServiceNow",
-   "ats": "fiches",
-   "liste": "https://careers.servicenow.com/jobs/?page={page}&lang=en-US",
-   "lien": "/jobs/(?<id>jbr\\d+)/(?<titre>[a-z0-9-]+)",
-   "grande": true
-  },
-  {
    "nom": "Delivery Hero",
    "slugs": [
     "deliveryhero"
