@@ -35,6 +35,13 @@
 // ancienne lecture (Autodesk n'est plus toujours remise). Pages de liste :
 // lieu écrit sans classe ni étiquette (carte de l'offre, Shopify) et titre
 // tel qu'écrit dans le lien plutôt que tiré de l'adresse.
+// n°48 : expérience demandée (« a » : années minimum, 0 = débutants bienvenus,
+// « e » = sans durée, « n » = rien de dit ; « ap » : la phrase), d'après les
+// qualifications minimales du texte entier de l'annonce (`texte` des
+// lecteurs qui l'ont ; jamais les qualifications « préférées »), et pour
+// Apple d'après sa fiche détaillée (completerExperience : reprise des
+// recherches précédentes, 150 fiches au plus par recherche). Sans texte :
+// pas de « a » (annonce non lue).
 //
 // « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des grandes
 // entreprises, pour le seul mot « marketing », sans rien écrire (titre et lieu
@@ -298,6 +305,154 @@ export function dateDe(valeur, maintenant = Date.now()) {
 
 export function idOffre(source, natif) {
   return crypto.createHash("sha1").update(`${source}|${natif}`).digest("hex").slice(0, 12);
+}
+
+// ---------------------------------------------------------------------------
+// Expérience demandée (n°48)
+// ---------------------------------------------------------------------------
+
+/** Texte entier d'une annonce, en blocs « · » (un retour à la ligne compte comme une fin de bloc), pour l'analyse. */
+export function texteComplet(...parties) {
+  return parties
+    .filter((p) => typeof p === "string" && p.trim())
+    .map((p) => texteBrut(p.replace(/\r?\n+/g, " · "), 12_000))
+    .filter(Boolean)
+    .join(" · ")
+    .replace(/(?:\s*·\s*)+/g, " · ")
+    .replace(/^\s*·\s*|\s*·\s*$/g, "");
+}
+
+const NOMBRES_MOTS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, sept: 7, huit: 8, dix: 10, ein: 1, eine: 1, zwei: 2, drei: 3, vier: 4, "fünf": 5, dos: 2, tres: 3, cuatro: 4, cinco: 5 };
+const NOMBRE = `(\\d{1,2}|${Object.keys(NOMBRES_MOTS).join("|")})`;
+const ANNEES = "(?:years?|yrs?|ans?|ann[ée]es?|jahren?|jahre|años?)";
+const MOIS = "(?:months?|mois|monaten?|meses)";
+const valeurNombre = (t) => (/^\d+$/.test(t) ? Number(t) : (NOMBRES_MOTS[t.toLowerCase()] ?? NaN));
+
+// Titres de section (blocs courts, ou début de bloc suivi de « : »).
+const TITRE_PREFERE = /^(?:(?:preferred|desired|desirable|bonus)(?: (?:points|qualifications?|requirements?|skills?|experience))?|nice[- ]to[- ]haves?|pluses|plus points|extra credit|additional (?:qualifications|skills|experience)|what (?:would|will|could) (?:make you stand out|set you apart)|it'?s a plus|qualifications? (?:souhait|appr[ée]ci)\w*|les plus|un plus|atouts?|ce qui (?:ferait|fera) la diff[ée]rence|w[üu]nschenswert|von vorteil|deseabl\w*)\b/i;
+const TITRE_MINIMUM = /^(?:(?:minimum|basic|required|essential|must[- ]have|key|core|job|position|role)\s+)?(?:qualifications?|requirements?|skills?(?:\s*(?:&|and)\s*(?:experience|qualifications))?|experience(?:\s*(?:&|and)\s*skills)?)\b|^must[- ]haves?\b|^(?:what you(?:'ll| will)? (?:need|bring)|what we(?:'re| are)? looking for|who you are|about you|your profile|you (?:have|bring|are|might be)|profil recherch[ée]|votre profil|vos comp[ée]tences|le profil|pr[ée]requis|comp[ée]tences (?:requises|attendues)|qualifications requises|ihr profil|dein profil|das bringst du mit|requisitos)\b/i;
+const TITRE_AUTRE = /^(?:responsibilit(?:y|ies)|what you(?:'ll| will) do|about (?:the |this )?(?:role|job|team|position|company|us)|the role|job description|role description|description|overview|summary|benefits|perks|compensation|salary|pay (?:range|transparency)|our (?:offer|benefits|values|team)|why (?:join|work)|missions?|vos missions|le poste|vos responsabilit[ée]s|avantages|r[ée]mun[ée]ration|[àa] propos|qui sommes-nous|deine aufgaben|ihre aufgaben|wir bieten)\b/i;
+
+/**
+ * Titre de section d'un bloc : { type, enLigne } ; enLigne : « Must have: 2+
+ * years… », le reste du bloc fait partie de la section. Un titre seul est court,
+ * sans chiffre ni phrase (« You have 2+ years of experience. » n'en est pas un).
+ */
+function titreDeSection(bloc) {
+  const b = bloc.replace(/^[#*•●▪\-–—\s]+/, "").trim();
+  const enLigne = /^[^:\d]{2,60}:\s*\S/.test(b);
+  const seul = !enLigne && b.length <= 70 && !/\d/.test(b) && (b.endsWith(":") || b.split(/\s+/).length <= 6);
+  if (!enLigne && !seul) return null;
+  const tete = (enLigne ? b.slice(0, b.indexOf(":")) : b.replace(/[:.]\s*$/, "")).trim();
+  // Le titre entier (« Minimum qualifications and experience » : un petit complément est permis), pas une phrase qui commence pareil.
+  const entier = (re) => {
+    const m = tete.match(re);
+    return Boolean(m) && /^(?:(?:&|and|et|und|y|\/)\s+[\w'’-]+(?:\s+[\w'’-]+)?)?$/i.test(tete.slice(m[0].length).trim());
+  };
+  if (entier(TITRE_PREFERE)) return { type: "pref", enLigne };
+  if (entier(TITRE_MINIMUM)) return { type: "min", enLigne };
+  if (entier(TITRE_AUTRE)) return { type: "autre", enLigne };
+  return null;
+}
+
+// Une phrase « souhaitée » (jamais une exigence), ou qui parle de l'entreprise (« with 20+ years of experience, we… »).
+const PHRASE_PREFEREE = /\b(?:preferred|nice[- ]to[- ]have|ideally|is a plus|a plus|bonus|desir(?:ed|able)|advantageous|id[ée]alement|un plus|appr[ée]ci[ée]e?s?|serait un atout|w[üu]nschenswert|von vorteil|deseable)\b/i;
+const PHRASE_ENTREPRISE = /\b(?:our|we have|we've|we have been|join (?:a|the|our) team|nous avons|notre|nos|rejoignez|rejoindre|founded|since (?:19|20)\d\d|depuis plus de|unser\w*)\b/i;
+const PHRASE_CANDIDAT = /\b(?:you|your|candidate|someone|applicant|ideal|vous|votre|tu|ton|du hast|sie haben)\b/i;
+// Débutants bienvenus (dans l'annonce, ou dans le titre).
+const JUNIOR_TEXTE = /\b(?:entry[- ]level|new grad(?:uate)?s?|recent grad(?:uate)?s?|graduate (?:program(?:me)?|scheme|role|position|opportunit\w*|hire)|early[- ]career|early in (?:your|their) career|no (?:prior |previous )?(?:professional |work )?experience (?:is )?(?:required|necessary|needed)|less than (?:1|2|one|two) years?|jeunes? dipl[ôo]m[ée]e?s?|d[ée]butant(?:e|s|es)? (?:accept|bienvenu)\w*|premi[èe]re exp[ée]rience|sans exp[ée]rience|aucune exp[ée]rience (?:requise|n[ée]cessaire|exig[ée]e)|berufseinsteiger\w*|erste (?:berufs)?erfahrung|absolvent\w*|reci[ée]n titulad\w*)\b/i;
+const JUNIOR_TITRE = /\b(?:junior|jr\.?|graduate|new grad|entry[- ]level|intern(?:ship)?|trainee|apprenti\w*|alternan\w*|stagiaire|stage|early career|campus|d[ée]butant|werkstudent|working student|praktik\w*|becario)\b/i;
+// Expérience demandée sans durée chiffrée.
+const SANS_DUREE = /\b(?:(?:extensive|significant|substantial|considerable|proven|solid|seasoned)\s+(?:[a-z-]+\s+){0,3}?(?:experience|track record)|(?:several|many|multiple|numerous) years|years of (?:relevant |professional |progressive |hands-on |industry )?experience|seasoned|solide exp[ée]rience|exp[ée]rience (?:significative|confirm[ée]e|solide|av[ée]r[ée]e|probante)|plusieurs ann[ée]es|mehrj[äa]hrige|langj[äa]hrige)\b/i;
+
+/** Années demandées dans une phrase : [{ min, index }] (plages : le bas ; mois : 0). */
+function anneesDansPhrase(phrase) {
+  const t = phrase.toLowerCase();
+  const trouvees = [];
+  const plages = [];
+  // `fort` : plage (« 3-5 years ») ou « + » (« 5+ years ») : la suite « in/of/working… » suffit alors.
+  const accepter = (debut, fin, min, fort) => {
+    if (!Number.isFinite(min) || min > 15) return;
+    const apres = t.slice(fin, fin + 70);
+    const avant = t.slice(Math.max(0, debut - 40), debut);
+    if (/^\s*[-–]?\s*(?:old|ago|of age|d['’][âa]ge|alt|contract|contrat|warranty|garantie|degree|dipl[ôo]me|program|programme|course|cursus|guarantee)\b/.test(apres)) return;
+    if (/(?:past|next|last|prochaines?|derni[èe]res?|over the|in the|within the|during the|pendant|depuis)\s*$/.test(avant)) return;
+    const contexte =
+      /exp[ée]rien|erfahrung|experiencia/.test(apres.slice(0, 60)) ||
+      (fort && /^\s*(?:['’]s?\s*)?(?:of|in|working|as|managing|leading|building|running|driving|within|across|at|on|with|selling|owning|delivering|dans|en|chez|im)\b/.test(apres)) ||
+      /(?:at least|minimum(?: of)?|min\.?|au moins|au minimum|minimum de|mindestens|al menos)\s*$/.test(avant) ||
+      /exp[ée]rien\w*\s*(?:[:\-–]|of|de|d['’]au moins|d['’]environ|d['’]un minimum de|minimum|requise?)?\s*(?:at least|minimum|au moins)?\s*$/.test(avant);
+    if (contexte) trouvees.push({ min, index: debut });
+  };
+  for (const m of t.matchAll(new RegExp(`(?<![\\w-])${NOMBRE}\\s*\\+?\\s*(?:-|–|—|to|à|a|bis)\\s*${NOMBRE}\\s*\\+?\\s*${ANNEES}(?![a-zà-ÿ])`, "giu"))) {
+    plages.push([m.index, m.index + m[0].length]);
+    accepter(m.index, m.index + m[0].length, valeurNombre(m[1]), true);
+  }
+  const dansUnePlage = (i) => plages.some(([d, f]) => i >= d && i < f);
+  for (const m of t.matchAll(new RegExp(`(?<![\\w-])${NOMBRE}\\s*\\)?\\s*(\\+|plus)?\\s*${ANNEES}(?![a-zà-ÿ-])`, "giu"))) {
+    if (dansUnePlage(m.index)) continue;
+    accepter(m.index, m.index + m[0].length, valeurNombre(m[1]), Boolean(m[2]));
+  }
+  for (const m of t.matchAll(new RegExp(`(?<![\\w-])${NOMBRE}\\s*(\\+)?\\s*${MOIS}(?![a-zà-ÿ-])`, "giu"))) {
+    if (dansUnePlage(m.index)) continue;
+    const mois = valeurNombre(m[1]);
+    accepter(m.index, m.index + m[0].length, Number.isFinite(mois) ? Math.floor(mois / 12) : NaN, Boolean(m[2]));
+  }
+  return trouvees;
+}
+
+/** Morceau d'une phrase autour d'un passage (90 caractères au plus). */
+function morceauDePhrase(phrase, index = 0) {
+  const p = phrase.replace(/^[#*•●▪\-–—\s]+/, "").replace(/\s+/g, " ").trim();
+  if (p.length <= 90) return p;
+  const debut = Math.max(0, Math.min(index - 25, p.length - 89));
+  const morceau = p.slice(debut, debut + 88).trim();
+  return `${debut > 0 ? "…" : ""}${morceau}…`;
+}
+
+/**
+ * n°48 : expérience demandée par une annonce, d'après ses qualifications
+ * minimales (jamais les « préférées »), ou null sans texte (annonce non lue).
+ * { a, ap } : a = années minimum (0 : débutants bienvenus ; plusieurs
+ * exigences : la plus haute), « e » : expérience demandée sans durée, « n » :
+ * rien de dit ; ap = la phrase de l'annonce (90 caractères au plus).
+ */
+export function experienceDemandee(texte, titre = "") {
+  const brut = String(texte ?? "").trim();
+  if (!brut) return null;
+  const blocs = brut.split(/\s*·\s*/).map((b) => b.trim()).filter(Boolean);
+  let mode = "debut";
+  let vuMinimum = false;
+  const parMode = { debut: [], min: [], autre: [] };
+  for (const bloc of blocs) {
+    const tete = titreDeSection(bloc);
+    if (tete) {
+      mode = tete.type;
+      if (mode === "min") vuMinimum = true;
+      if (!tete.enLigne) continue;
+    }
+    if (mode !== "pref") parMode[mode].push(bloc);
+  }
+  const enPhrases = (liste) => liste.flatMap((b) => b.split(/(?<=[.;!?])\s+(?=[A-ZÀ-Ý0-9•\-–])/)).map((p) => p.trim()).filter(Boolean);
+  const exigences = enPhrases(vuMinimum ? parMode.min : [...parMode.debut, ...parMode.autre]);
+  const ailleurs = vuMinimum ? enPhrases([...parMode.debut, ...parMode.autre]) : [];
+  const toutes = [...exigences, ...ailleurs];
+  // Années : d'abord dans les qualifications minimales, sinon dans le reste (hors « préférées »).
+  for (const phrases of [exigences, ailleurs]) {
+    let meilleure = null;
+    for (const phrase of phrases) {
+      if (PHRASE_PREFEREE.test(phrase)) continue;
+      if (PHRASE_ENTREPRISE.test(phrase) && !PHRASE_CANDIDAT.test(phrase)) continue;
+      for (const a of anneesDansPhrase(phrase)) if (!meilleure || a.min > meilleure.min) meilleure = { ...a, phrase };
+    }
+    if (meilleure) return { a: meilleure.min, ap: morceauDePhrase(meilleure.phrase, meilleure.index) };
+  }
+  const debutant = toutes.find((p) => JUNIOR_TEXTE.test(p) && !PHRASE_PREFEREE.test(p));
+  if (debutant) return { a: 0, ap: morceauDePhrase(debutant, debutant.search(JUNIOR_TEXTE)) };
+  if (JUNIOR_TITRE.test(String(titre ?? ""))) return { a: 0, ap: "" };
+  const solide = toutes.find((p) => SANS_DUREE.test(p) && !PHRASE_PREFEREE.test(p) && !(PHRASE_ENTREPRISE.test(p) && !PHRASE_CANDIDAT.test(p)));
+  if (solide) return { a: "e", ap: morceauDePhrase(solide, solide.search(SANS_DUREE)) };
+  return { a: "n", ap: "" };
 }
 
 // ---------------------------------------------------------------------------
@@ -756,6 +911,7 @@ async function eightfoldV2({ hote, domaine }, recherches, limite = 0, pagesMax =
           url: url.startsWith("https://") ? url : `https://${hote}/careers/job/${id}`,
           date: dateDe(j.t_create ?? j.t_update),
           extrait: texteBrut(j.job_description ?? ""),
+          texte: texteComplet(j.job_description),
           equipe: typeof j.department === "string" ? j.department : "",
           teletravail: /remote/i.test(`${j.work_location_option ?? ""} ${j.location ?? ""}`),
         });
@@ -1014,6 +1170,14 @@ export function pourquoiSansDescription(html) {
   return /JobPosting/.test(t) ? `description schema.org sans titre lisible (${blocs} bloc${s})` : `${blocs} bloc${s} schema.org, sans JobPosting`;
 }
 
+/** n°48 : « experienceRequirements » d'un JobPosting en texte (« 36 months of experience » pour un nombre de mois). */
+function experienceSchema(v) {
+  if (typeof v === "string") return v;
+  const mois = Number(v?.monthsOfExperience);
+  if (Number.isFinite(mois) && mois >= 0) return `Experience requirements: ${mois} months of experience`;
+  return typeof v?.description === "string" ? v.description : "";
+}
+
 /** Champs d'une offre tirés d'un JobPosting. */
 export function depuisJsonLd(jp) {
   const nomDe = (v) => (typeof v === "string" ? v : typeof v?.name === "string" ? v.name : "");
@@ -1028,6 +1192,7 @@ export function depuisJsonLd(jp) {
     pays: /^[A-Z]{2}$/.test(premier) ? premier : ISO3[premier] ?? "",
     date: dateDe(jp?.datePosted),
     extrait: texteBrut(jp?.description),
+    texte: texteComplet(jp?.description, ...[].concat(jp?.experienceRequirements ?? [], jp?.qualifications ?? []).map(experienceSchema)),
     teletravail,
     contrat: contratDuPoste("", [].concat(jp?.employmentType ?? []).join(" ")),
   };
@@ -1152,6 +1317,7 @@ export const LECTEURS = {
       url: adresseWeb(j.absolute_url) || `https://job-boards.greenhouse.io/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(j.id)}`,
       date: dateDe(j.first_published ?? j.updated_at),
       extrait: texteBrut(j.content),
+      texte: texteComplet(j.content),
     }));
   },
   async lever({ slug }) {
@@ -1170,6 +1336,7 @@ export const LECTEURS = {
       url: j.hostedUrl,
       date: dateDe(j.createdAt),
       extrait: texteBrut(j.descriptionPlain || j.description),
+      texte: texteComplet(j.descriptionPlain || j.description, ...(Array.isArray(j.lists) ? j.lists.flatMap((l) => [l?.text, l?.content]) : []), j.additionalPlain || j.additional),
       teletravail: j.workplaceType === "remote",
       contrat: contratDuPoste("", j.categories?.commitment),
     }));
@@ -1186,6 +1353,7 @@ export const LECTEURS = {
         url: j.jobUrl,
         date: dateDe(j.publishedAt),
         extrait: texteBrut(j.descriptionPlain || j.descriptionHtml),
+        texte: texteComplet(j.descriptionHtml || j.descriptionPlain),
         teletravail: j.isRemote === true,
         contrat: contratDuPoste("", j.employmentType),
       }));
@@ -1231,6 +1399,7 @@ export const LECTEURS = {
       url: j.url || j.application_url || `https://apply.workable.com/${slug}/j/${j.shortcode}/`,
       date: dateDe(j.published_on ?? j.created_at),
       extrait: texteBrut(j.description),
+      texte: texteComplet(j.description, j.requirements),
       teletravail: j.telecommuting === true,
       contrat: contratDuPoste("", j.employment_type),
     }));
@@ -1246,6 +1415,7 @@ export const LECTEURS = {
       url: j.careers_url,
       date: dateDe(j.published_at ?? j.created_at),
       extrait: texteBrut(j.description),
+      texte: texteComplet(j.description, j.requirements),
       teletravail: j.remote === true,
       contrat: contratDuPoste("", j.employment_type_code),
     }));
@@ -1392,6 +1562,7 @@ export const LECTEURS = {
             url: `https://www.amazon.jobs${j.job_path ?? `/en/jobs/${id}`}`,
             date: dateDe(j.posted_date),
             extrait: texteBrut(`${j.description_short ?? ""} ${j.basic_qualifications ?? ""}`),
+            texte: texteComplet(j.description_short, j.basic_qualifications ? "Basic qualifications" : "", j.basic_qualifications, j.preferred_qualifications ? "Preferred qualifications" : "", j.preferred_qualifications),
             entreprise: j.company_name && !/^amazon/i.test(j.company_name) ? `Amazon · ${j.company_name}` : undefined,
           });
         }
@@ -1538,6 +1709,7 @@ export const LECTEURS = {
           url: `https://${hote}/${chemin ? `${chemin}/` : ""}jobs/${encodeURIComponent(id)}?lang=${encodeURIComponent(j.language || "en-us")}`,
           date: dateDe(j.posted_date ?? j.create_date),
           extrait: texteBrut(j.description),
+          texte: texteComplet(j.description, j.responsibilities, j.qualifications),
           contrat: contratDuPoste("", j.employment_type),
           equipe: (Array.isArray(j.categories) ? j.categories : []).map((c) => c?.name).filter(Boolean).join(", "),
         });
@@ -1819,6 +1991,7 @@ export const LECTEURS = {
             url: `https://lifeattiktok.com/search/${encodeURIComponent(id)}`,
             date: dateDe(Number(j.publish_time) || j.publish_time),
             extrait: texteBrut(`${j.description ?? ""} ${j.requirement ?? ""}`),
+            texte: texteComplet(j.description, j.requirement ? "Qualifications" : "", j.requirement),
             contrat: contratDuPoste("", j.recruit_type?.en_name),
             equipe: j.job_category?.en_name ?? "",
           });
@@ -1886,6 +2059,7 @@ export const LECTEURS = {
           url: `https://www.atlassian.com/company/careers/details/${encodeURIComponent(String(j.id))}`,
           date: dateDe(j.portalJobPost?.updatedDate ?? j.updatedDate ?? j.postedDate),
           extrait: texteBrut(j.overview ?? j.description ?? ""),
+          texte: texteComplet(j.overview, j.responsibilities, j.qualifications, j.description),
           equipe: typeof j.category === "string" ? j.category : "",
           teletravail: lieux.some((l) => /remote/i.test(l)),
         };
@@ -1942,6 +2116,7 @@ export const LECTEURS = {
             url: j.refs?.landing_page ?? "",
             date: dateDe(j.publication_date),
             extrait: texteBrut(j.contents),
+            texte: texteComplet(j.contents),
             entreprise: j.company?.name ?? "",
             niveauIndice: (j.levels ?? []).map((l) => l?.short_name ?? l?.name).join(" "),
           });
@@ -2065,6 +2240,12 @@ export function normaliserOffre(brute, entree, source, criteres, maintenant = Da
     g: entree.grande ? 1 : 0,
   };
   if (brute.equipe) offre.q = couper(brute.equipe, 60);
+  // n°48 : expérience demandée, seulement quand le lecteur a le texte entier de l'annonce (sinon : « annonce non lue »).
+  const experience = brute.texte ? experienceDemandee(brute.texte, titre) : null;
+  if (experience) {
+    offre.a = experience.a;
+    if (experience.ap) offre.ap = experience.ap;
+  }
   return offre;
 }
 
@@ -2179,12 +2360,21 @@ export function ranger(offres, { taille = TAILLE_LOT, maxLots = MAX_LOTS, max = 
   // d'abord 97 % de la place, puis moins si les lots débordent encore.
   for (let facteur = 0.97; lots.length > maxLots && facteur > 0.3; facteur -= 0.07) {
     const place = maxLots * taille * facteur;
-    for (const longueur of [EXTRAIT_COURT, 0]) {
+    // n°48 : puis la phrase de l'expérience demandée (« ap » ; « a » reste).
+    for (const longueur of [EXTRAIT_COURT, 0, "ap"]) {
       for (let k = triees.length - 1; k >= 0 && total > place; k -= 1) {
         const o = triees[k];
-        if (!o.x || o.x.length <= longueur) continue;
+        let r;
+        if (longueur === "ap") {
+          if (!o.ap) continue;
+          const { ap: _phrase, ...reste } = o;
+          r = reste;
+        } else {
+          if (!o.x || o.x.length <= longueur) continue;
+          r = { ...o, x: longueur ? couper(o.x, longueur) : "" };
+        }
         const avant = poids(o);
-        triees[k] = { ...o, x: longueur ? couper(o.x, longueur) : "" };
+        triees[k] = r;
         total += poids(triees[k]) - avant;
         raccourcies.add(o.i);
       }
@@ -2197,6 +2387,104 @@ export function ranger(offres, { taille = TAILLE_LOT, maxLots = MAX_LOTS, max = 
     lots = lots.slice(0, maxLots);
   }
   return { offres: lots.flat(), lots, retirees, raccourcis: raccourcies.size };
+}
+
+// ---------------------------------------------------------------------------
+// Fiches détaillées : expérience demandée (n°48)
+// ---------------------------------------------------------------------------
+
+/** Temps et nombre de fiches détaillées lues au plus par recherche (les autres : aux recherches suivantes). */
+const DETAILS_MS = Number(process.env.EMPLOIS_DETAILS_MS) || 6 * 60_000;
+const PLAFOND_DETAILS = 150;
+
+/** n°48 : texte d'une fiche Apple : qualifications minimales sous leur titre, le reste, puis les préférées. */
+export function texteDetailApple(json) {
+  const min = [];
+  const pref = [];
+  const autres = [];
+  const visiter = (v, cle = "", profondeur = 0) => {
+    if (profondeur > 6 || v === null || v === undefined) return;
+    if (typeof v === "string") {
+      if (!v.trim()) return;
+      if (/min(?:imum)?[_ ]?qual/i.test(cle)) min.push(v);
+      else if (/pref(?:erred)?[_ ]?qual/i.test(cle)) pref.push(v);
+      else if (/description|summary|responsibilit|qualif|requirement/i.test(cle)) autres.push(v);
+      return;
+    }
+    if (Array.isArray(v)) {
+      for (const x of v) visiter(x, cle, profondeur + 1);
+      return;
+    }
+    if (typeof v === "object") for (const [k, x] of Object.entries(v)) visiter(x, /qual/i.test(cle) && !/qual/i.test(k) ? cle : k, profondeur + 1);
+  };
+  visiter(json);
+  return texteComplet(min.length ? "Minimum Qualifications" : "", ...min, autres.length ? "Description" : "", ...autres, pref.length ? "Preferred Qualifications" : "", ...pref);
+}
+
+/**
+ * n°48 : sources dont la liste ne donne pas les qualifications, mais dont
+ * chaque offre a une fiche publique. Apple : GET /api/v1/jobDetails/{numéro}
+ * (sans session, comme la page de l'offre ; 404 : offre retirée).
+ */
+export const DETAILS = {
+  apple: {
+    id: (url) => {
+      const m = String(url ?? "").match(/^https:\/\/jobs\.apple\.com\/[a-z]{2}-[a-z]{2}\/details\/([^/?#]+)/i);
+      try {
+        return m ? decodeURIComponent(m[1]) : "";
+      } catch {
+        return "";
+      }
+    },
+    async lire(id) {
+      const json = await demander(`https://jobs.apple.com/api/v1/jobDetails/${encodeURIComponent(id)}?locale=en-us`, { navigateur: true, delaiMs: 20_000 });
+      return texteDetailApple(json);
+    },
+  },
+};
+
+/**
+ * n°48 : expérience demandée des offres dont la liste ne la donne pas (Apple) :
+ * reprise de la recherche précédente quand l'offre y était déjà analysée, sinon
+ * sa fiche détaillée, une à la fois, les plus importantes d'abord (plafond par
+ * recherche, pause entre deux). Un refus (HTTP 429, robots.txt, vérification
+ * anti-robot) ou une panne arrête les fiches pour cette fois : les recherches
+ * suivantes reprennent là où elles en sont.
+ */
+export async function completerExperience(offres, precedentes = [], { details = DETAILS, limite = Date.now() + DETAILS_MS, plafond = PLAFOND_DETAILS, pause = nombreEnv("EMPLOIS_PAUSE_DETAILS_MS", 400) } = {}) {
+  const avant = new Map(precedentes.map((o) => [o.i, o]));
+  const sortie = offres.slice();
+  const plateforme = (o) => String(o.s ?? "").split(":")[0];
+  const ordre = sortie
+    .map((_, k) => k)
+    .filter((k) => sortie[k].a === undefined && details[plateforme(sortie[k])])
+    .sort((x, y) => parPriorite(sortie[x], sortie[y]));
+  let lues = 0;
+  let reprises = 0;
+  let refus = null;
+  for (const k of ordre) {
+    const o = sortie[k];
+    const ancienne = avant.get(o.i);
+    if (ancienne && ancienne.a !== undefined) {
+      sortie[k] = { ...o, a: ancienne.a, ...(ancienne.ap ? { ap: ancienne.ap } : {}) };
+      reprises += 1;
+      continue;
+    }
+    if (refus || lues >= plafond || Date.now() > limite) continue;
+    const d = details[plateforme(o)];
+    const id = d.id(o.u);
+    if (!id) continue;
+    if (lues) await PAUSE(pause);
+    lues += 1;
+    try {
+      const e = experienceDemandee(await d.lire(id), o.t);
+      if (e) sortie[k] = { ...o, a: e.a, ...(e.ap ? { ap: e.ap } : {}) };
+    } catch (e) {
+      // Offre retirée entre-temps : la suivante. Tout autre souci : plus de fiches cette fois.
+      if (e?.statut !== 404) refus = e;
+    }
+  }
+  return { offres: sortie, lues, reprises, refus };
 }
 
 // ---------------------------------------------------------------------------
@@ -2500,7 +2788,7 @@ export function recents(offres, precedentsRecents, maintenant) {
     .slice(0, RECENTS_MAX);
 }
 
-export async function passage({ compte, maintenant = Date.now(), journal = console.log, lecteurs = LECTEURS, sources } = {}) {
+export async function passage({ compte, maintenant = Date.now(), journal = console.log, lecteurs = LECTEURS, sources, details = DETAILS } = {}) {
   const jeton = await jetonAcces(compte, maintenant);
   const projet = compte.project_id;
   const espaces = await lireEspacesEmploi(jeton, projet);
@@ -2515,7 +2803,9 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
     const lectures = lireLectures(espace.etat);
     const lu = await chercherOffres({ criteres: espace.criteres, decouvertes, lectures, maintenant, lecteurs, ...(sources ? { sources } : {}) });
     const precedentes = await lireOffresPrecedentes(jeton, projet, espace.uid, espace.etat.lots);
-    const fusion = fusionner(lu.offres, precedentes, lu.enEchec, maintenant);
+    // n°48 : expérience demandée des offres sans texte dans la liste (fiches détaillées d'Apple).
+    const completees = await completerExperience(lu.offres, precedentes, { details });
+    const fusion = fusionner(completees.offres, precedentes, lu.enEchec, maintenant);
     const aujourdhui = new Date(maintenant).toISOString().slice(0, 10);
     const idsAvant = new Set(precedentes.map((o) => o.i));
     // Première recherche : rien n'est « nouveau » (pas de notification de 2 000 offres).
@@ -2530,6 +2820,8 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
       await supprimer(jeton, projet, `espaces/${espace.uid}/emplois/offres-${k}`);
     }
     const ok = lu.bilanSources.filter((s) => s.etat === "ok").length;
+    // n°48 : part des offres dont l'expérience demandée est connue (annonce lue).
+    const experienceConnue = offresEcrites.length ? Math.round((100 * offresEcrites.filter((o) => o.a !== undefined).length) / offresEcrites.length) : 0;
     await ecrire(jeton, projet, `espaces/${espace.uid}/emplois/etat`, {
       derniereRecherche: new Date(maintenant).toISOString(),
       dureeSecondes: Math.round((Date.now() - debut) / 1000),
@@ -2539,6 +2831,7 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
       retirees,
       raccourcis,
       lots: lots.length,
+      experienceConnue,
       sources: JSON.stringify(lu.bilanSources),
       decouvertes: JSON.stringify(lu.decouvertes),
       lectures: JSON.stringify(lu.lectures),
@@ -2547,7 +2840,9 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
     journal(
       `Offres d'emploi : ${offresEcrites.length} gardées (${nouvelles} nouvelles, ${lu.horsPays} hors des pays choisis` +
         `${retirees ? `, ${retirees} sans place` : ""}${raccourcis ? `, ${raccourcis} extraits raccourcis` : ""}), ${ok}/${lu.bilanSources.length} sources lues` +
-        `${lu.partielles ? `, ${lu.partielles} lues en partie` : ""}${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}, ${lots.length} lots, en ${Math.round((Date.now() - debut) / 1000)} s.`,
+        `${lu.partielles ? `, ${lu.partielles} lues en partie` : ""}${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}` +
+        `, expérience connue pour ${experienceConnue} % (${completees.lues} fiche${completees.lues > 1 ? "s" : ""} lue${completees.lues > 1 ? "s" : ""}${completees.refus ? `, arrêt : ${completees.refus.statut ? `HTTP ${completees.refus.statut}` : "erreur"}` : ""})` +
+        `, ${lots.length} lots, en ${Math.round((Date.now() - debut) / 1000)} s.`,
     );
   }
   return { cherche: aFaire.length };
@@ -2576,7 +2871,23 @@ const SONDES = [];
  * passent dans le temps), puis ce que chaque robots.txt permet et les sondes.
  * Rien n'est écrit dans la base ; le résultat ne s'affiche que dans le terminal.
  */
-export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000, sondes = noms.length ? [] : SONDES } = {}) {
+/** n°48 : une expérience analysée, en mots (essai). */
+function libelleExperience(e) {
+  const quoi = typeof e.a === "number" ? (e.a === 0 ? "débutants bienvenus" : `${e.a} an${e.a > 1 ? "s" : ""} et +`) : e.a === "e" ? "expérience demandée sans durée" : "rien de dit";
+  return `${quoi}${e.ap ? ` (« ${e.ap} »)` : ""}`;
+}
+
+/** n°48 : répartition des expériences analysées (essai) : « junior 3, 3–4 ans 5… » (sans les zéros). */
+function resumeExperience(liste) {
+  const n = { "junior": 0, "3–4 ans": 0, "5 ans et +": 0, "sans durée": 0, "non dite": 0 };
+  for (const e of liste) {
+    if (typeof e.a === "number") n[e.a <= 2 ? "junior" : e.a <= 4 ? "3–4 ans" : "5 ans et +"] += 1;
+    else n[e.a === "e" ? "sans durée" : "non dite"] += 1;
+  }
+  return Object.entries(n).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ");
+}
+
+export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000, sondes = noms.length ? [] : SONDES, details = DETAILS } = {}) {
   const cherches = noms.map((n) => n.toLowerCase());
   const choisies = sources.filter((s) => s.ats && lecteurs[s.ats] && (cherches.length ? cherches.some((n) => s.nom.toLowerCase().includes(n)) : s.grande || LECTEURS_A_ESSAYER.has(s.ats)));
   bilanRobots.clear();
@@ -2596,7 +2907,20 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
       ]);
       const retenues = brutes.filter((b) => b?.titre && adresseWeb(b.url) && familleDuPoste(couper(b.titre, 160), criteres));
       const exemple = retenues[0] ?? brutes[0];
-      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper(exemple?.titre ?? "", 60), lieu: couper(exemple?.lieu ?? "", 50), fiches: brutes.fiches, note: brutes.note, secondes: Math.round((Date.now() - debut) / 1000) };
+      // n°48 : expérience demandée — dans le texte des annonces, sinon dans la fiche détaillée du premier exemple.
+      const analysees = retenues.map((b) => (b.texte ? experienceDemandee(b.texte, b.titre) : null)).filter(Boolean);
+      let experience = analysees.length ? `expérience lue ${analysees.length}/${retenues.length} (${resumeExperience(analysees)}${analysees.find((e) => e.ap) ? `, ex. « ${analysees.find((e) => e.ap).ap} »` : ""})` : "";
+      const fiche = details[entree.ats];
+      if (fiche && retenues.length) {
+        const id = fiche.id(adresseWeb(retenues[0].url));
+        try {
+          const e = id ? experienceDemandee(await fiche.lire(id), retenues[0].titre) : null;
+          experience = `fiche détaillée : ${!id ? "adresse sans numéro d'offre" : e ? libelleExperience(e) : "rien de lisible"}`;
+        } catch (er) {
+          experience = `fiche détaillée : ${er?.antiRobot ? "vérification anti-robot" : er?.statut ? `HTTP ${er.statut}` : (er?.message ?? "erreur")}`;
+        }
+      }
+      return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper(exemple?.titre ?? "", 60), lieu: couper(exemple?.lieu ?? "", 50), fiches: brutes.fiches, note: brutes.note, experience, secondes: Math.round((Date.now() - debut) / 1000) };
     } catch (e) {
       // n°47 : réponse plus longue quand l'erreur résume plusieurs essais (IBM).
       return { entree, erreur: e?.message ?? String(e), statut: e?.statut ?? 0, antiRobot: e?.antiRobot === true, extrait: e?.extrait ? couper(e.extrait, e?.long ? 700 : 120) : "" };
@@ -2631,7 +2955,9 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
     const fiches = r.fiches ? `, fiches décrites : ${r.fiches.decrites}/${r.fiches.ouvertes}${r.fiches.raison ? ` (${r.fiches.raison})` : ""}` : "";
     // n°47 : la manière de chercher qui a marché (IBM).
     const note = r.note ? `, ${r.note}` : "";
-    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »${r.lieu ? ` · ${r.lieu}` : " · lieu inconnu"})` : ""}${fiches}${note}, ${r.secondes} s`);
+    // n°48 : l'expérience demandée (répartition, ou fiche détaillée d'Apple).
+    const experience = r.experience ? `, ${r.experience}` : "";
+    journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »${r.lieu ? ` · ${r.lieu}` : " · lieu inconnu"})` : ""}${fiches}${note}${experience}, ${r.secondes} s`);
   }
   if (choisies.some((s) => s.ats === "workday")) journal(`  (Workday lu par ${curlAbsent || process.env.EMPLOIS_WORKDAY_TRANSPORT === "fetch" ? "fetch : curl absent" : "curl"})`);
   // robots.txt (n°44) : une ligne par site qui refuse, le compte des autres.
