@@ -15,7 +15,7 @@
 // Atlassian, The Muse). Une entreprise sans plateforme connue est cherchée sur
 // chacune (découverte gardée dans l'état ; un tableau vide ne compte que faute
 // de mieux, n°44). Sites sans API publique (n°45 : Klarna, Shopify,
-// ServiceNow, Disney) : les liens de leur page d'offres ou de leur plan du
+// Disney) : les liens de leur page d'offres ou de leur plan du
 // site, puis la fiche de chaque offre utile (lecteur « fiches »).
 //
 // Pannes (n°45) : une requête en panne passagère est réessayée une fois ; une
@@ -25,6 +25,10 @@
 // Règles des sites (n°44) : le robots.txt de chaque site carrières est lu et
 // respecté (voir verifierRobots) ; Meta, qui interdit toute collecte
 // automatique, n'est plus lue (alerte à créer dans l'appli).
+// n°46 : une page de vérification anti-robot (Cloudflare « Just a moment… »,
+// « verify that you're not a robot »…) n'est jamais contournée : la source
+// est signalée « bloque les robots » (voir pageAntiRobot). ServiceNow (tout
+// son site) n'est donc plus lue, et IBM ne passe plus par careers.ibm.com.
 //
 // « node emplois.mjs --essai [noms…] » (Cloud Shell) : essai des grandes
 // entreprises, pour le seul mot « marketing », sans rien écrire (titre et lieu
@@ -313,6 +317,24 @@ class ErreurSource extends Error {
 }
 
 /**
+ * n°46 : page de vérification anti-robot (Cloudflare « Just a moment… »,
+ * « verify that you're not a robot » d'IBM, captcha…). Le Cockpit ne la
+ * contourne jamais : la source est signalée « bloque les robots », avec un
+ * lien vers ses offres. Une page ordinaire (HTTP 200) n'est regardée qu'avec
+ * les formules d'une vraie vérification (beaucoup de pages normales chargent
+ * un script de Cloudflare ou le captcha d'un formulaire) ; une réponse de
+ * refus (`refus` : HTTP 401, 403, 503) l'est aussi avec les traces de ces outils.
+ */
+const ANTI_ROBOT_PAGE = /<title>\s*(just a moment|un instant|attention required|verifying you are human)|verify (that )?you(?:'|’)?re not a robot|verify (that )?you are (a )?human|are you a robot|enable javascript and cookies to continue|px-captcha|captcha-delivery\.com/i;
+const ANTI_ROBOT_REFUS = /cf-chl|cf_chl_opt|challenge-platform|captcha|datadome|perimeterx|incapsula|access denied/i;
+export function pageAntiRobot(texte, { refus = false } = {}) {
+  const t = String(texte ?? "");
+  return ANTI_ROBOT_PAGE.test(t) || (refus && ANTI_ROBOT_REFUS.test(t));
+}
+export const MESSAGE_ANTI_ROBOT = "son site demande une vérification anti-robot (non contournée)";
+const erreurAntiRobot = (statut, extrait) => Object.assign(new ErreurSource(MESSAGE_ANTI_ROBOT, statut, extrait), { antiRobot: true });
+
+/**
  * Requête d'un site carrières. `corps` : JSON ; `formulaire` : champs envoyés
  * comme un formulaire ; `garderMethode` : suit les redirections en gardant la
  * méthode (une redirection ordinaire change un POST en GET, et la page répond 404).
@@ -335,7 +357,7 @@ async function demander(url, options = {}) {
 }
 
 /** Panne qui vaut une seconde tentative (n°45). */
-export const panneePassagere = (e) => e instanceof ErreurSource && !e.robots && (e.message === "délai dépassé" || e.message === "réseau injoignable" || [500, 502, 503, 504].includes(e.statut));
+export const panneePassagere = (e) => e instanceof ErreurSource && !e.robots && !e.antiRobot && (e.message === "délai dépassé" || e.message === "réseau injoignable" || [500, 502, 503, 504].includes(e.statut));
 
 async function demanderUneFois(url, { methode = "GET", corps, formulaire, entetes = {}, brut = false, navigateur = false, garderMethode = false, delaiMs = DELAI_REQUETE_MS } = {}) {
   let reponse;
@@ -363,10 +385,11 @@ async function demanderUneFois(url, { methode = "GET", corps, formulaire, entete
     adresse = new URL(suite, adresse).toString();
   }
   if (!reponse.ok) {
-    const extrait = await Promise.resolve(reponse.text?.())
-      .then((t) => couper(t, 160))
-      .catch(() => "");
-    throw new ErreurSource(`HTTP ${reponse.status}`, reponse.status, extrait ?? "");
+    const texte = (await Promise.resolve(reponse.text?.()).catch(() => "")) ?? "";
+    const extrait = couper(texte, 160);
+    // n°46 : vérification anti-robot (jamais contournée) ; HTTP 429 garde son sens (attendre), 404 le sien.
+    if (![404, 429].includes(reponse.status) && pageAntiRobot(texte, { refus: [401, 403, 503].includes(reponse.status) })) throw erreurAntiRobot(reponse.status, extrait);
+    throw new ErreurSource(`HTTP ${reponse.status}`, reponse.status, extrait);
   }
   // n°44 : le délai court aussi pendant la lecture de la réponse (page de Google
   // trop lente) : même message que pour une requête trop longue.
@@ -738,8 +761,8 @@ async function eightfoldV2({ hote, domaine }, recherches, limite = 0, pagesMax =
 }
 
 // ---------------------------------------------------------------------------
-// Pages HTML (n°45) : Avature (Electronic Arts, IBM) et fiches d'offres
-// (Klarna sur Deel, Shopify, ServiceNow, Disney), pour les sites sans API publique.
+// Pages HTML (n°45) : Avature (Electronic Arts) et fiches d'offres
+// (Klarna sur Deel, Shopify, Disney), pour les sites sans API publique.
 // ---------------------------------------------------------------------------
 
 /** Titre lisible tiré d'un bout d'adresse (« partner-field-marketing-manager » → « Partner Field Marketing Manager »). */
@@ -781,12 +804,14 @@ export function lieuDansHtml(segment) {
  * `motif` (expression régulière ; groupes nommés « id », et facultatifs
  * « titre » et « lieu » tirés de l'adresse). Un seul par offre, dans l'ordre :
  * texte du premier lien qui n'est pas un bouton, lieu écrit juste après.
+ * n°46 : un « > » entre guillemets dans un attribut (classes Tailwind comme
+ * « has-[>svg]:px-3 ») ne coupe plus la balise : Klarna sur Deel, 0 lien le 16/12.
  */
 export function liensDeLaPage(html, motif, base) {
   const re = new RegExp(motif, "i");
   const page = String(html ?? "");
   const ancres = [];
-  for (const m of page.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+  for (const m of page.matchAll(/<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a\s*>/gi)) {
     const href = m[1].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
     const brut = decoderEntites(href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
     if (!brut) continue;
@@ -818,17 +843,51 @@ export function liensDeLaPage(html, motif, base) {
   return [...parId.values()];
 }
 
+/**
+ * n°46 : adresses d'offres écrites ailleurs que dans un lien <a href> (données
+ * de la page : Next.js, JSON, attributs data-href…), pour une page qui n'en a
+ * aucune en lien ordinaire. Sans titre : la fiche de l'offre le donne.
+ */
+export function adressesDansLaPage(html, motif, base) {
+  const page = String(html ?? "")
+    .replace(/\\u002f/gi, "/")
+    .replace(/\\\//g, "/");
+  const parId = new Map();
+  for (const m of page.matchAll(new RegExp(motif, "gi"))) {
+    if (!m[0]) continue;
+    // Suite du chemin (« /overview »), et l'hôte écrit juste avant le chemin s'il y en a un.
+    const suite = page.slice(m.index + m[0].length).match(/^[\w\-./%]*/)[0];
+    const hote = page.slice(Math.max(0, m.index - 200), m.index).match(/https?:\/\/[^\s"'<>()\\]+$/)?.[0] ?? "";
+    let url;
+    try {
+      url = new URL(hote + m[0] + suite, base).toString();
+    } catch {
+      continue;
+    }
+    const id = m.groups?.id ?? url;
+    if (!parId.has(id)) parId.set(id, { id, url, groupes: { ...m.groups }, texte: "", lieu: "" });
+  }
+  return [...parId.values()];
+}
+
 /** Description schema.org « JobPosting » d'une page d'offre (celle que lit Google pour ses offres d'emploi), ou null. */
 export function offreJsonLd(html) {
-  for (const m of String(html ?? "").matchAll(/<script[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  // n°46 : attribut type sans guillemets, bloc entouré de <!-- --> ou de CDATA, JSON
+  // invalide (description HTML mal échappée) : titre, lieu et date lus champ par champ.
+  for (const m of String(html ?? "").matchAll(/<script\b[^>]*\btype\s*=\s*["']?application\/ld\+json\b[^>]*>([\s\S]*?)<\/script\s*>/gi)) {
     let donnees = null;
-    for (const brut of [m[1], m[1].replace(/[\u0000-\u001f]+/g, " ")]) {
+    const nu = m[1].trim().replace(/^(?:<!--|\/\*\s*<!\[CDATA\[\s*\*\/)|(?:-->|\/\*\s*\]\]>\s*\*\/)$/g, "");
+    for (const brut of [nu, nu.replace(/[\u0000-\u001f]+/g, " ")]) {
       try {
         donnees = JSON.parse(brut.trim());
         break;
       } catch {
         // Essai suivant.
       }
+    }
+    if (donnees === null && /JobPosting/.test(nu)) {
+      const souple = jobPostingSouple(nu);
+      if (souple) return souple;
     }
     const pile = [donnees];
     while (pile.length) {
@@ -843,6 +902,42 @@ export function offreJsonLd(html) {
     }
   }
   return null;
+}
+
+/** n°46 : JobPosting au JSON invalide : ses champs simples, lus un à un (null sans titre). */
+function jobPostingSouple(texte) {
+  const valeur = (brut) => {
+    try {
+      return JSON.parse(`"${brut}"`);
+    } catch {
+      return brut;
+    }
+  };
+  const champ = (nom) => {
+    const m = texte.match(new RegExp(`"${nom}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`));
+    return m ? valeur(m[1]) : "";
+  };
+  const titre = champ("title");
+  if (!titre) return null;
+  const pays = texte.match(/"addressCountry"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|\{[^{}]*?"name"\s*:\s*"((?:[^"\\]|\\.)*)")/);
+  return {
+    "@type": "JobPosting",
+    title: titre,
+    datePosted: champ("datePosted"),
+    employmentType: champ("employmentType"),
+    jobLocationType: champ("jobLocationType"),
+    jobLocation: { address: { addressLocality: champ("addressLocality"), addressRegion: champ("addressRegion"), addressCountry: pays ? valeur(pays[1] ?? pays[2]) : "" } },
+  };
+}
+
+/** n°46 : pourquoi une fiche n'a pas donné de description (affiché par l'essai, pour corriger le lecteur). */
+export function pourquoiSansDescription(html) {
+  const t = String(html ?? "");
+  if (pageAntiRobot(t)) return "vérification anti-robot";
+  const blocs = (t.match(/<script\b[^>]*\btype\s*=\s*["']?application\/ld\+json/gi) ?? []).length;
+  if (!blocs) return `aucune description schema.org (page de ${t.length} caractères)`;
+  const s = blocs > 1 ? "s" : "";
+  return /JobPosting/.test(t) ? `description schema.org sans titre lisible (${blocs} bloc${s})` : `${blocs} bloc${s} schema.org, sans JobPosting`;
 }
 
 /** Champs d'une offre tirés d'un JobPosting. */
@@ -864,11 +959,20 @@ export function depuisJsonLd(jp) {
   };
 }
 
-/** Recherche d'IBM (www-api.ibm.com), offres par identifiant. */
-async function rechercheIbm(recherches) {
+/**
+ * Recherche d'IBM (www-api.ibm.com), offres par identifiant. `mode` (n°46) :
+ * « champs » (par mot, dans le titre et la description), « libre » (par mot,
+ * partout), « tout » (toutes les offres, sans mot : le tri se fait ici).
+ * Rend aussi la dernière réponse, pour dire ce qu'IBM répond quand rien ne vient.
+ */
+async function rechercheIbm(recherches, mode = "champs", pagesMax = 0) {
   const vus = new Map();
-  for (const texte of recherches) {
-    for (let from = 0; from < 1000; from += 100) {
+  let dernier = null;
+  // Pages de 100 : 10 par mot, 50 sans mot (IBM a environ 5 000 offres) ; l'essai n'en lit qu'une.
+  const pages = pagesMax || (mode === "tout" ? 50 : 10);
+  for (const texte of mode === "tout" ? [""] : recherches) {
+    const requete = mode === "tout" ? { match_all: {} } : { bool: { must: [{ simple_query_string: mode === "libre" ? { query: texte } : { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } };
+    for (let from = 0; from < pages * 100; from += 100) {
       const json = await demander("https://www-api.ibm.com/search/api/v2", {
         methode: "POST",
         navigateur: true,
@@ -876,15 +980,16 @@ async function rechercheIbm(recherches) {
         corps: {
           appId: "careers",
           scopes: ["careers2"],
-          query: { bool: { must: [{ simple_query_string: { query: texte, fields: ["title^3", "description^2", "keywords", "body"] } }] } },
+          query: requete,
           size: 100,
           from,
           sort: [{ _score: "desc" }],
           lang: "zz",
           localeSelector: {},
-          sm: { query: texte, lang: "zz" },
+          ...(texte ? { sm: { query: texte, lang: "zz" } } : {}),
         },
       });
+      dernier = json;
       const resultats = Array.isArray(json?.hits?.hits) ? json.hits.hits : null;
       if (!resultats) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
       for (const h of resultats) {
@@ -910,7 +1015,7 @@ async function rechercheIbm(recherches) {
       await PAUSE(300);
     }
   }
-  return vus;
+  return { vus, dernier };
 }
 
 /** Numéro (« CX_… ») d'un site Oracle Recruiting Cloud, lu dans sa page publique. */
@@ -1420,12 +1525,16 @@ export const LECTEURS = {
         offset += liens.length;
       }
     }
-    if (!vus.size) throw new ErreurSource("aucune offre dans la page (page changée ?)", 0, couper(texteBrut(premiere, 400), 160));
+    if (!vus.size) {
+      // n°46 : page de vérification anti-robot (careers.ibm.com, le 16/12) : jamais contournée.
+      if (pageAntiRobot(premiere)) throw erreurAntiRobot(200, couper(texteBrut(premiere, 400), 160));
+      throw new ErreurSource("aucune offre dans la page (page changée ?)", 0, couper(texteBrut(premiere, 400), 160));
+    }
     return coupee ? enPartie([...vus.values()]) : [...vus.values()];
   },
   /**
    * Fiches d'offres (n°45) pour les sites sans API publique : Klarna (Deel),
-   * Shopify, ServiceNow, Disney. Les liens des offres viennent de la page de
+   * Shopify, Disney. Les liens des offres viennent de la page de
    * la liste (`liste`, « {page} » pour la lire page après page) ou du plan du
    * site (`sitemap` ; à défaut, ceux annoncés par son robots.txt). `lien` :
    * expression des adresses d'offres (groupes nommés id, et titre ou lieu
@@ -1497,15 +1606,22 @@ export const LECTEURS = {
         }
         premiere ||= html;
         const avant = trouves.size;
-        for (const l of liensDeLaPage(html, lien, adresse)) ajouter(l.url, l.texte, "", l.lieu);
+        // n°46 : liens <a href> d'abord ; à défaut, les adresses écrites dans les données de la page.
+        const liens = liensDeLaPage(html, lien, adresse);
+        for (const l of liens.length ? liens : adressesDansLaPage(html, lien, adresse)) ajouter(l.url, l.texte, "", l.lieu);
         if (!liste.includes("{page}") || trouves.size === avant) break;
       }
     }
-    if (!trouves.size) throw new ErreurSource("aucun lien d'offre (page changée ?)", 0, couper(texteBrut(premiere, 400), 160));
+    if (!trouves.size) {
+      if (pageAntiRobot(premiere)) throw erreurAntiRobot(200, couper(texteBrut(premiere, 400), 160));
+      throw new ErreurSource("aucun lien d'offre (page changée ?)", 0, couper(texteBrut(premiere, 400), 160));
+    }
     // Les fiches des offres utiles, une à la fois.
     let ouvertes = 0;
     let decrites = 0;
     let refus = null;
+    // n°46 : pourquoi la première fiche sans description n'en a pas (affiché par l'essai).
+    let raison = "";
     for (const t of trouves.values()) {
       const titre = t.titreAdresse || t.texte;
       if (titre && utile && !utile(titre)) continue;
@@ -1516,9 +1632,13 @@ export const LECTEURS = {
       try {
         const { texte: html } = await demander(t.url, { brut: true, navigateur: true });
         const jp = offreJsonLd(html);
-        if (!jp) continue;
-        const d = depuisJsonLd(jp);
-        if (!d.titre) continue;
+        const d = jp ? depuisJsonLd(jp) : null;
+        if (!d?.titre) {
+          raison ||= pourquoiSansDescription(html);
+          // Vérification anti-robot sur les fiches : on n'en ouvre pas d'autres.
+          if (pageAntiRobot(html)) break;
+          continue;
+        }
         decrites += 1;
         t.fiche = d;
       } catch (e) {
@@ -1526,6 +1646,8 @@ export const LECTEURS = {
           refus = e;
           break;
         }
+        raison ||= e?.message ?? "erreur";
+        if (e?.antiRobot) break;
       }
     }
     if (refus && !decrites) throw refus;
@@ -1540,7 +1662,7 @@ export const LECTEURS = {
       teletravail: t.fiche?.teletravail === true || estTeletravail(t.lieu),
       ...(t.fiche?.contrat ? { contrat: t.fiche.contrat } : {}),
     })).filter((o) => o.titre);
-    Object.defineProperty(offres, "fiches", { value: { ouvertes, decrites }, enumerable: false });
+    Object.defineProperty(offres, "fiches", { value: { ouvertes, decrites, ...(raison ? { raison } : {}) }, enumerable: false });
     return coupee ? enPartie(offres) : offres;
   },
   async tiktok(_entree, { recherches, limite = 0 }) {
@@ -1596,18 +1718,18 @@ export const LECTEURS = {
   },
   async ibm(_entree, options) {
     // Recherche du site carrières d'IBM (www.ibm.com/careers/search) : 100 offres par page.
-    // n°45 : en panne depuis le 15/12 (« 0 offre », puis HTTP 502 ; la page
-    // d'IBM dit « search temporarily unavailable ») : si elle ne rend rien, le
-    // site Avature d'IBM (careers.ibm.com), recherche par mot.
-    const repli = () => LECTEURS.avature({ hote: "careers.ibm.com", chemin: "en_US/careers/SearchJobs" }, options);
-    let vus;
-    try {
-      vus = await rechercheIbm(options.recherches);
-    } catch (e) {
-      if (e?.robots) throw e;
-      return repli();
+    // n°45 : « 0 offre » depuis le 15/12 (puis HTTP 502) ; repli sur careers.ibm.com (Avature).
+    // n°46 : plus de repli : careers.ibm.com demande une vérification anti-robot
+    // (16/12), jamais contournée. Si la recherche par mot ne rend rien, la même
+    // partout, puis toutes les offres sans mot : rien du tout = échec qui le dit,
+    // avec la réponse d'IBM (essai).
+    let dernier = null;
+    for (const mode of ["champs", "libre", "tout"]) {
+      const r = await rechercheIbm(options?.recherches ?? RECHERCHES, mode, options?.pagesMax ?? 0);
+      if (r.vus.size) return [...r.vus.values()];
+      dernier = r.dernier;
     }
-    return vus.size ? [...vus.values()] : repli();
+    throw new ErreurSource("sa recherche ne rend aucune offre en ce moment", 0, extraitDe(dernier));
   },
   /**
    * Atlassian (n°44) : la liste publique que lit sa page carrières
@@ -1660,10 +1782,12 @@ export const LECTEURS = {
     if (!vus.size) throw new ErreurSource("aucune offre lue (page changée ?)");
     return [...vus.values()];
   },
-  async muse() {
+  async muse(_entree, { essai = false } = {}) {
     const vus = new Map();
-    for (const categorie of ["Marketing", "Sales", "Advertising and Marketing", "Account Management", "Business Operations", "Public Relations and Communications"]) {
-      for (let page = 0; page < 20; page += 1) {
+    // n°46 : l'essai (Cloud Shell) lit sa première page seulement : HTTP 403 depuis le relais le 16/12, on veut voir sa réponse.
+    const categories = ["Marketing", "Sales", "Advertising and Marketing", "Account Management", "Business Operations", "Public Relations and Communications"];
+    for (const categorie of essai ? categories.slice(0, 1) : categories) {
+      for (let page = 0; page < (essai ? 1 : 20); page += 1) {
         let json;
         try {
           json = await demander(`https://www.themuse.com/api/public/jobs?category=${encodeURIComponent(categorie)}&page=${page}`, { navigateur: true });
@@ -2294,13 +2418,16 @@ function premiereRecherche(etat) {
 }
 
 /** Lecteurs propres à une entreprise ou à une plateforme d'entreprise (les autres plateformes sont des API documentées). */
-const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "jibe", "successfactors", "smartrecruiters", "avature", "atlassian", "fiches"]);
+const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "jibe", "successfactors", "smartrecruiters", "avature", "atlassian", "fiches", "muse"]);
 
 /**
  * Sites pas encore lus : ce qu'ils répondent, pour écrire leur lecteur ensuite
  * (n°44 : Klarna et Shopify, lus depuis la n°45 par le lecteur « fiches »).
+ * n°46 : ServiceNow publie ses offres sur SmartRecruiters (API documentée) ; en
+ * n°44, un tableau de 2 offres seulement y avait été trouvé : la sonde dit
+ * combien l'API en annonce (« totalFound ») avant de la brancher.
  */
-const SONDES = [];
+const SONDES = [["ServiceNow (SmartRecruiters)", "https://api.smartrecruiters.com/v1/companies/ServiceNow/postings?limit=1"]];
 
 /**
  * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque
@@ -2331,7 +2458,7 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
       const exemple = retenues[0] ?? brutes[0];
       return { entree, lues: brutes.length, retenues: retenues.length, exemple: couper(exemple?.titre ?? "", 60), lieu: couper(exemple?.lieu ?? "", 50), fiches: brutes.fiches, secondes: Math.round((Date.now() - debut) / 1000) };
     } catch (e) {
-      return { entree, erreur: e?.message ?? String(e), extrait: e?.extrait ? couper(e.extrait, 120) : "" };
+      return { entree, erreur: e?.message ?? String(e), statut: e?.statut ?? 0, antiRobot: e?.antiRobot === true, extrait: e?.extrait ? couper(e.extrait, 120) : "" };
     } finally {
       clearTimeout(minuterie);
     }
@@ -2339,19 +2466,28 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
   // Workday : une entreprise après l'autre (voir lireParVoies), dans la même limite de 8 minutes.
   const resultats = await lireParVoies(choisies, taches, 6, Date.now() + 8 * 60_000);
   let bons = 0;
+  let refuses = 0;
   for (const [i, r] of resultats.entries()) {
     if (!r) continue;
     if (r.horsDelai) {
       journal(`  … ${choisies[i].nom} : pas essayé (temps écoulé)`);
       continue;
     }
+    // n°46 : un refus « trop de demandes » est attendu dans l'essai (une seule pause de 3 s) ;
+    // la vraie recherche, elle, attend entre deux demandes.
+    if (r.erreur && r.statut === 429) {
+      refuses += 1;
+      journal(`  ⏸ ${r.entree.nom} : refusée pour l'instant (HTTP 429, trop de demandes) — normal dans l'essai, la vraie recherche attend entre deux demandes`);
+      continue;
+    }
     if (r.erreur) {
-      journal(`  ✗ ${r.entree.nom} : ${r.erreur}${r.extrait ? ` — réponse : ${r.extrait}` : ""}`);
+      journal(`  ${r.antiRobot ? "⛔" : "✗"} ${r.entree.nom} : ${r.erreur}${r.extrait ? ` — réponse : ${r.extrait}` : ""}`);
       continue;
     }
     bons += 1;
-    // n°45 : le lieu de l'exemple (lu dans la page pour les sites sans API) et les fiches décrites.
-    const fiches = r.fiches ? `, fiches décrites : ${r.fiches.decrites}/${r.fiches.ouvertes}` : "";
+    // n°45 : le lieu de l'exemple (lu dans la page pour les sites sans API) et les fiches décrites ;
+    // n°46 : et pourquoi une fiche n'en a pas.
+    const fiches = r.fiches ? `, fiches décrites : ${r.fiches.decrites}/${r.fiches.ouvertes}${r.fiches.raison ? ` (${r.fiches.raison})` : ""}` : "";
     journal(`  ✓ ${r.entree.nom} : ${r.lues} offres lues pour « marketing », ${r.retenues} retenues${r.exemple ? ` (ex. « ${r.exemple} »${r.lieu ? ` · ${r.lieu}` : " · lieu inconnu"})` : ""}${fiches}, ${r.secondes} s`);
   }
   if (choisies.some((s) => s.ats === "workday")) journal(`  (Workday lu par ${curlAbsent || process.env.EMPLOIS_WORKDAY_TRANSPORT === "fetch" ? "fetch : curl absent" : "curl"})`);
@@ -2369,8 +2505,8 @@ export async function essayerSources({ noms = [], journal = console.log, lecteur
       journal(`  · sonde ${nom} : ${e?.message ?? e}${e?.extrait ? ` — réponse : ${couper(e.extrait, 100)}` : ""}`);
     }
   }
-  journal(`Sites carrières essayés : ${bons}/${choisies.length} lus.`);
-  return { bons, total: choisies.length };
+  journal(`Sites carrières essayés : ${bons}/${choisies.length} lus${refuses ? ` (et ${refuses} refusé${refuses > 1 ? "s" : ""} pour l'instant : trop de demandes)` : ""}.`);
+  return { bons, refuses, total: choisies.length };
 }
 
 async function principal() {
