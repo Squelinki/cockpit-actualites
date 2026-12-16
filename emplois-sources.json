@@ -126,10 +126,9 @@
   },
   {
    "nom": "Autodesk",
-   "ats": "workday",
-   "hote": "autodesk.wd1.myworkdayjobs.com",
-   "tenant": "autodesk",
-   "site": "Ext",
+   "ats": "eightfold",
+   "hote": "jobs.autodesk.com",
+   "domaine": "autodesk.com",
    "grande": true
   },
   {
@@ -150,10 +149,9 @@
   },
   {
    "nom": "Disney",
-   "ats": "workday",
-   "hote": "disney.wd5.myworkdayjobs.com",
-   "tenant": "disney",
-   "site": "disneycareer",
+   "ats": "fiches",
+   "sitemap": "https://www.disneycareers.com/sitemap.xml",
+   "lien": "/job/(?<lieu>[^/?#]+)/(?<titre>[^/?#]+)/391/(?<id>\\d+)",
    "grande": true
   },
   {
@@ -177,6 +175,7 @@
    "ats": "avature",
    "hote": "jobs.ea.com",
    "chemin": "en_US/careers/SearchJobs",
+   "tout": true,
    "grande": true
   },
   {
@@ -715,8 +714,9 @@
   },
   {
    "nom": "ServiceNow",
-   "ats": "smartrecruiters",
-   "slug": "ServiceNow",
+   "ats": "fiches",
+   "liste": "https://careers.servicenow.com/jobs/?page={page}&lang=en-US",
+   "lien": "/jobs/(?<id>jbr\\d+)/(?<titre>[a-z0-9-]+)",
    "grande": true
   },
   {
@@ -1163,6 +1163,20 @@
    "hote": "snapchat.wd1.myworkdayjobs.com",
    "tenant": "snapchat",
    "site": "snap",
+   "grande": true
+  },
+  {
+   "nom": "Klarna",
+   "ats": "fiches",
+   "liste": "https://jobs.deel.com/klarna",
+   "lien": "/klarna/job-details/(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+   "grande": true
+  },
+  {
+   "nom": "Shopify",
+   "ats": "fiches",
+   "liste": "https://www.shopify.com/careers/jobs",
+   "lien": "/careers/(?<titre>[a-z0-9-]*)_(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
    "grande": true
   },
   {
