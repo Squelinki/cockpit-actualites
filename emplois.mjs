@@ -11,7 +11,7 @@
 // emplois-sources.json (et de celles ajoutées dans l'appli) par les accès
 // publics prévus pour afficher leurs offres (Greenhouse, Lever, Ashby,
 // SmartRecruiters, Workable, Recruitee, Workday, Eightfold, Jibe,
-// SuccessFactors, Apple, Amazon, Google, Meta, TikTok, Uber, IBM, The Muse).
+// SuccessFactors, Oracle, Apple, Amazon, Google, Meta, TikTok, IBM, The Muse).
 // Une entreprise sans plateforme connue est cherchée sur chacune (découverte
 // gardée dans l'état).
 //
@@ -20,9 +20,11 @@
 //
 // Workday (n°42) : requêtes faites par curl (son pare-feu refuse le moteur
 // réseau de Node), une à la fois, avec le nom honnête du relais.
+// Oracle Recruiting Cloud (n°43) : Dell, parti de Workday.
 //
 // Garde toutes les offres marketing, ventes et proches (aucun tri caché :
-// seules les offres hors des pays choisis sont écartées, et comptées), puis
+// seules les offres hors des pays choisis sont écartées, et comptées ; plus
+// de limite de 6 000 depuis la n°43, voir ranger()), puis
 // les range dans espaces/{uid}/emplois/offres-{n} (lots d'environ 850 Ko) et
 // écrit le bilan dans espaces/{uid}/emplois/etat : sources lues ou en échec,
 // nouvelles offres (pour la notification du matin, composée par rappels.mjs).
@@ -38,11 +40,15 @@ import { jetonAcces, versFirestore, versJs } from "./rappels.mjs";
 const URL_FIRESTORE = process.env.RAPPELS_URL_FIRESTORE || "https://firestore.googleapis.com/v1";
 export const INTERVALLE_MS = 6 * 3600_000;
 const DELAI_REQUETE_MS = 15_000;
-const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 14 * 60_000;
+// n°43 : 18 minutes (14 avant) pour que la file Workday, une requête à la
+// fois, passe toutes ses entreprises ; le job GitHub a 30 minutes.
+const BUDGET_MS = Number(process.env.EMPLOIS_BUDGET_MS) || 18 * 60_000;
 const CONCURRENCE = 8;
-export const MAX_OFFRES = 6000;
+// n°43 : plus de limite de 6 000 offres. Ce plafond n'est qu'un garde-fou ;
+// la vraie limite est la place (20 lots de 850 Ko, environ 17 Mo), voir ranger().
+export const MAX_OFFRES = 30000;
 const TAILLE_LOT = 850_000;
-const MAX_LOTS = 10;
+export const MAX_LOTS = 20;
 const GARDER_SI_ECHEC_MS = 21 * 24 * 3600_000;
 const REDECOUVRIR_MS = 7 * 24 * 3600_000;
 const RECENTS_MAX = 300;
@@ -837,8 +843,54 @@ export const LECTEURS = {
     }
     return [...vus.values()];
   },
+  /**
+   * Oracle Recruiting Cloud (n°43 : Dell, parti de Workday, où son ancienne
+   * adresse répond HTTP 422 « mauvais serveur ») : la recherche publique des
+   * pages « CandidateExperience » (GET, sans compte), 25 offres par page.
+   * `site` : numéro du site (CX_1001 pour Dell), `chemin` : nom du site dans
+   * l'adresse des offres (« careers »).
+   */
+  async oracle({ hote, site, chemin }, { recherches, utile, limite = 0 }) {
+    const vus = new Map();
+    for (const texte of recherches) {
+      let total = 0;
+      for (let offset = 0; offset < 500; offset += 25) {
+        if (limite && vus.size && Date.now() > limite) return [...vus.values()];
+        const finder = `findReqs;siteNumber=${site},limit=25,offset=${offset},keyword=${encodeURIComponent(`"${texte}"`)},sortBy=POSTING_DATES_DESC`;
+        const json = await demander(`https://${hote}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=${finder}`, { navigateur: true });
+        const bloc = Array.isArray(json?.items) ? json.items[0] : null;
+        const postes = Array.isArray(bloc?.requisitionList) ? bloc.requisitionList : null;
+        if (!postes) throw new ErreurSource("réponse inattendue", 0, extraitDe(json));
+        if (offset === 0) total = Number(bloc.TotalJobsCount) || 0;
+        let utiles = 0;
+        for (const j of postes) {
+          const id = String(j?.Id ?? "");
+          if (!id || vus.has(id)) continue;
+          if (!utile || utile(j.Title)) utiles += 1;
+          const autres = Array.isArray(j.secondaryLocations) ? j.secondaryLocations.length : 0;
+          const lieu = `${j.PrimaryLocation ?? ""}${autres ? ` (+${autres} autre${autres > 1 ? "s" : ""} lieu${autres > 1 ? "x" : ""})` : ""}`;
+          vus.set(id, {
+            natif: id,
+            titre: j.Title,
+            lieu,
+            pays: /^[A-Za-z]{2}$/.test(String(j.PrimaryLocationCountry ?? "")) ? String(j.PrimaryLocationCountry).toUpperCase() : "",
+            url: `https://${hote}/hcmUI/CandidateExperience/en/sites/${chemin || site}/job/${encodeURIComponent(id)}`,
+            date: dateDe(j.PostedDate),
+            extrait: texteBrut(j.ShortDescriptionStr ?? ""),
+            teletravail: estTeletravail(j.WorkplaceType, lieu),
+          });
+        }
+        if (postes.length < 25 || (total && offset + 25 >= total)) break;
+        if (utile && offset >= 25 && utiles === 0) break;
+      }
+    }
+    return [...vus.values()];
+  },
   async uber() {
     // API de la page carrières d'Uber : toutes les offres (environ 800), 50 par page.
+    // n°43 : répond HTTP 404 depuis août 2026 (nouveau site jobs.uber.com) ;
+    // Uber n'est plus dans emplois-sources.json (alerte à créer dans l'appli).
+    // Gardé au cas où l'adresse reviendrait.
     const vus = new Map();
     for (let page = 0; page < 40; page += 1) {
       const json = await demander("https://www.uber.com/api/loadSearchJobsResults?localeCode=en", {
@@ -1192,9 +1244,10 @@ export function dansLesPays(offre, criteres) {
 }
 
 /**
- * Ordre de rangement quand il faut se limiter (jamais montré comme un tri :
- * l'appli classe elle-même). Ce qui part en premier : stages, postes de
- * direction, ventes loin des pays préférés.
+ * Ordre de rangement dans les lots (jamais montré comme un tri : l'appli
+ * classe elle-même). Si la place venait à manquer (n°43 : environ 17 Mo), ce
+ * qui perd d'abord son extrait, puis sa place : stages, postes de direction,
+ * ventes loin des pays préférés.
  */
 function priorite(o) {
   let s = 0;
@@ -1239,13 +1292,18 @@ export function fusionner(nouvelles, precedentes, sourcesEnEchec, maintenant = D
   return [...parCle.values()];
 }
 
+/** Les plus importantes d'abord (voir priorite), puis les plus récentes. */
+function parPriorite(a, b) {
+  return priorite(b) - priorite(a) || String(b.d || b.v || "").localeCompare(String(a.d || a.v || ""));
+}
+
 export function limiter(offres, max = MAX_OFFRES) {
   if (offres.length <= max) return { offres, retirees: 0 };
-  const triees = [...offres].sort((a, b) => priorite(b) - priorite(a) || (b.d || b.v).localeCompare(a.d || a.v));
+  const triees = [...offres].sort(parPriorite);
   return { offres: triees.slice(0, max), retirees: offres.length - max };
 }
 
-/** Lots de taille bornée (un document Firestore ne dépasse pas 1 Mo). */
+/** Lots de taille bornée (un document Firestore ne dépasse pas 1 Mo). Tous les lots : ranger() décide de la place. */
 export function enLots(offres, taille = TAILLE_LOT) {
   const lots = [];
   let courant = [];
@@ -1261,7 +1319,49 @@ export function enLots(offres, taille = TAILLE_LOT) {
     octets += n;
   }
   if (courant.length) lots.push(courant);
-  return lots.slice(0, MAX_LOTS);
+  return lots;
+}
+
+const EXTRAIT_COURT = 200;
+
+/**
+ * Range TOUTES les offres (n°43 : la limite de 6 000 écartait les moins
+ * prioritaires, 63 le 15/12 puis bien plus une fois Workday lu). Les plus
+ * importantes vont dans les premiers lots : une appli d'avant la n°43 n'en
+ * lit que 10. Si la place manque (maxLots lots de `taille` octets, environ
+ * 17 Mo), l'extrait des offres les moins prioritaires est d'abord raccourci,
+ * puis retiré ; une offre n'est écartée qu'en dernier recours, en partant des
+ * moins prioritaires, et elle est comptée (« retirees », affiché dans l'appli).
+ */
+export function ranger(offres, { taille = TAILLE_LOT, maxLots = MAX_LOTS, max = MAX_OFFRES } = {}) {
+  const limitees = limiter(offres, max);
+  const triees = [...limitees.offres].sort(parPriorite);
+  const poids = (o) => Buffer.byteLength(JSON.stringify(o)) + 1;
+  let total = triees.reduce((s, o) => s + poids(o), 0);
+  const raccourcies = new Set();
+  let lots = enLots(triees, taille);
+  // Un lot rempli au mieux laisse un peu de place perdue à sa fin : on vise
+  // d'abord 97 % de la place, puis moins si les lots débordent encore.
+  for (let facteur = 0.97; lots.length > maxLots && facteur > 0.3; facteur -= 0.07) {
+    const place = maxLots * taille * facteur;
+    for (const longueur of [EXTRAIT_COURT, 0]) {
+      for (let k = triees.length - 1; k >= 0 && total > place; k -= 1) {
+        const o = triees[k];
+        if (!o.x || o.x.length <= longueur) continue;
+        const avant = poids(o);
+        triees[k] = { ...o, x: longueur ? couper(o.x, longueur) : "" };
+        total += poids(triees[k]) - avant;
+        raccourcies.add(o.i);
+      }
+    }
+    lots = enLots(triees, taille);
+  }
+  let retirees = limitees.retirees;
+  if (lots.length > maxLots) {
+    retirees += lots.slice(maxLots).reduce((s, lot) => s + lot.length, 0);
+    lots = lots.slice(0, maxLots);
+  }
+  return { offres: lots.flat(), lots, retirees, raccourcis: raccourcies.size };
 }
 
 // ---------------------------------------------------------------------------
@@ -1500,13 +1600,13 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
     const lu = await chercherOffres({ criteres: espace.criteres, decouvertes, maintenant, lecteurs, ...(sources ? { sources } : {}) });
     const precedentes = await lireOffresPrecedentes(jeton, projet, espace.uid, espace.etat.lots);
     const fusion = fusionner(lu.offres, precedentes, lu.enEchec, maintenant);
-    const { offres, retirees } = limiter(fusion);
     const aujourdhui = new Date(maintenant).toISOString().slice(0, 10);
     const idsAvant = new Set(precedentes.map((o) => o.i));
-    const nouvelles = premiereRecherche(espace.etat) ? 0 : offres.filter((o) => !idsAvant.has(o.i)).length;
     // Première recherche : rien n'est « nouveau » (pas de notification de 2 000 offres).
-    const offresEcrites = premiereRecherche(espace.etat) ? offres.map((o) => ({ ...o, v: o.v === aujourdhui ? "" : o.v })) : offres;
-    const lots = enLots(offresEcrites);
+    const aRanger = premiereRecherche(espace.etat) ? fusion.map((o) => ({ ...o, v: o.v === aujourdhui ? "" : o.v })) : fusion;
+    // n°43 : toutes les offres gardées (plus de limite de 6 000), rangées par ordre d'importance.
+    const { offres: offresEcrites, lots, retirees, raccourcis } = ranger(aRanger);
+    const nouvelles = premiereRecherche(espace.etat) ? 0 : offresEcrites.filter((o) => !idsAvant.has(o.i)).length;
     for (let k = 0; k < lots.length; k += 1) {
       await ecrire(jeton, projet, `espaces/${espace.uid}/emplois/offres-${k}`, { lot: k, majLe: new Date(maintenant).toISOString(), offres: JSON.stringify(lots[k]) });
     }
@@ -1517,18 +1617,20 @@ export async function passage({ compte, maintenant = Date.now(), journal = conso
     await ecrire(jeton, projet, `espaces/${espace.uid}/emplois/etat`, {
       derniereRecherche: new Date(maintenant).toISOString(),
       dureeSecondes: Math.round((Date.now() - debut) / 1000),
-      total: offres.length,
+      total: offresEcrites.length,
       nouvelles,
       horsPays: lu.horsPays,
       retirees,
+      raccourcis,
       lots: lots.length,
       sources: JSON.stringify(lu.bilanSources),
       decouvertes: JSON.stringify(lu.decouvertes),
       recents: JSON.stringify(recents(offresEcrites.filter((o) => o.v), lireJson(espace.etat.recents, []), maintenant)),
     });
     journal(
-      `Offres d'emploi : ${offres.length} gardées (${nouvelles} nouvelles, ${lu.horsPays} hors des pays choisis), ${ok}/${lu.bilanSources.length} sources lues` +
-        `${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}, en ${Math.round((Date.now() - debut) / 1000)} s.`,
+      `Offres d'emploi : ${offresEcrites.length} gardées (${nouvelles} nouvelles, ${lu.horsPays} hors des pays choisis` +
+        `${retirees ? `, ${retirees} sans place` : ""}${raccourcis ? `, ${raccourcis} extraits raccourcis` : ""}), ${ok}/${lu.bilanSources.length} sources lues` +
+        `${lu.horsDelai ? `, ${lu.horsDelai} remises à plus tard` : ""}, ${lots.length} lots, en ${Math.round((Date.now() - debut) / 1000)} s.`,
     );
   }
   return { cherche: aFaire.length };
@@ -1539,12 +1641,12 @@ function premiereRecherche(etat) {
 }
 
 /** Lecteurs propres à une entreprise ou à une plateforme d'entreprise (les autres plateformes sont des API documentées). */
-const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "uber", "tiktok", "ibm", "meta", "jibe", "successfactors", "smartrecruiters"]);
+const LECTEURS_A_ESSAYER = new Set(["apple", "amazon", "google", "eightfold", "workday", "oracle", "tiktok", "ibm", "meta", "jibe", "successfactors", "smartrecruiters"]);
 
 /**
  * Essai depuis Cloud Shell (« node emplois.mjs --essai [noms…] ») : chaque site
  * carrières à lecteur propre, lu pour le seul mot « marketing » (Workday : sa
- * première page seulement, pour que les 17 passent dans le temps). Rien n'est
+ * première page seulement, pour que les 16 passent dans le temps). Rien n'est
  * écrit dans la base ; le résultat ne s'affiche que dans le terminal.
  */
 export async function essayerSources({ noms = [], journal = console.log, lecteurs = LECTEURS, sources = lireSources(), delaiMs = 90_000 } = {}) {
