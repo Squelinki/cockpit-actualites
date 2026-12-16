@@ -108,10 +108,10 @@
   },
   {
    "nom": "Dell",
-   "ats": "workday",
-   "hote": "dell.wd1.myworkdayjobs.com",
-   "tenant": "dell",
-   "site": "External",
+   "ats": "oracle",
+   "hote": "enterpriseplatform.dell.com",
+   "site": "CX_1001",
+   "chemin": "careers",
    "grande": true
   },
   {
@@ -1172,11 +1172,6 @@
    "slugs": [
     "expedia"
    ],
-   "grande": true
-  },
-  {
-   "nom": "Uber",
-   "ats": "uber",
    "grande": true
   },
   {
