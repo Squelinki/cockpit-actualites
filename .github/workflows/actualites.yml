@@ -24,6 +24,8 @@ on:
       - rappels.mjs
       - emplois.mjs
       - emplois-sources.json
+      - voix.mjs
+      - voix-phrases.json
       - relance.sh
       - .github/workflows/actualites.yml
 
@@ -133,6 +135,33 @@ jobs:
         env:
           RAPPELS_COMPTE: ${{ secrets.RAPPELS_COMPTE }}
         run: node emplois.mjs
+
+  voix:
+    name: Voix du chinois
+    # n°50 : enregistre petit à petit les phrases du cours avec la voix Gemini
+    # (branche « voix ») ; s'arrête en quelques secondes s'il n'y a rien à faire
+    # ou si le quota du jour est atteint. N'empêche jamais le reste.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: voix
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            voix.mjs
+            voix-phrases.json
+            package.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enregistrer des phrases
+        continue-on-error: true
+        env:
+          GEMINI_VOIX_CLE: ${{ secrets.GEMINI_VOIX_CLE }}
+        run: node voix.mjs
 
   suite:
     name: Relance dans 30 min
